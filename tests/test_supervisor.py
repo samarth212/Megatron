@@ -88,7 +88,7 @@ class SupervisorRecoveryTests(unittest.TestCase):
             (root/'.local/engagement/findings').mkdir(parents=True)
             (root/'.local/engagement/report/r.md').write_text('# report')
             (root/'.local/engagement/findings/f.md').write_text('---\nverification_status: verified\n---\n')
-            with patch.object(supervise,'ROOT',root):
+            with patch.object(supervise,'ROOT',root),patch.object(supervise,'WORKSPACE',root/'.local/engagement'):
                 done=supervise.completion()
         self.assertIsNotNone(done);self.assertEqual(len(done['reports']),1);self.assertEqual(len(done['verified']),1)
 
@@ -98,7 +98,7 @@ class SupervisorRecoveryTests(unittest.TestCase):
             (root/'.local/engagement/findings').mkdir(parents=True)
             (root/'.local/engagement/report/r.md').write_text('# report')
             (root/'.local/engagement/findings/f.md').write_text('---\nverification_status: unverified\n---\n')
-            with patch.object(supervise,'ROOT',root):
+            with patch.object(supervise,'ROOT',root),patch.object(supervise,'WORKSPACE',root/'.local/engagement'):
                 self.assertIsNone(supervise.completion())
 
     def test_completion_is_reached_before_the_progress_kill_switch(self):

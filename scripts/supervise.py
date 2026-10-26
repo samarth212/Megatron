@@ -2,7 +2,7 @@
 """Durable local supervisor driver. OpenCode makes decisions; this owns liveness.
 
 No target testing is implemented here. No model response is treated as proof.
-The only job admitted by this v1 controller is the authorized local lab.
+Each controller process is pinned to one job for its entire lifetime.
 """
 import argparse
 import datetime as dt
@@ -19,26 +19,39 @@ import urllib.request
 
 from opencode import ROOT, command, environment
 from preflight import check
-from preflight import COMPOSE,DOCKER
+from preflight import DOCKER
+import jobs
 
-RUNTIME=ROOT/'.local/supervisor'
-STATE=RUNTIME/'state.json'
-API='http://127.0.0.1:12024'
-CONTROL=RUNTIME/'control.json'
-# Active program (operator-selected at configure time); engagement name matches it.
-PROGRAM=(ROOT/'.local/program').read_text().strip() if (ROOT/'.local/program').is_file() else 'local-lab'
+def bind_job(job):
+    global JOB, RUNTIME, STATE, API, CONTROL, PROGRAM, WORKSPACE, COMPOSE
+    JOB = job
+    RUNTIME = job.supervisor
+    STATE = RUNTIME / 'state.json'
+    API = job.api
+    CONTROL = RUNTIME / 'control.json'
+    PROGRAM = job.engagement
+    WORKSPACE = job.workspace
+    COMPOSE = jobs.compose(job, DOCKER)
+
+
+bind_job(jobs.selected(ROOT))
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
 
 def save(state):
-    state['updated_at']=now()
-    temporary=STATE.with_suffix('.tmp')
-    with temporary.open('w') as f:
-        json.dump(state,f,indent=2); f.write('\n'); f.flush(); os.fsync(f.fileno())
-    os.replace(temporary,STATE)
+    if JOB.id and state.get('job_id', JOB.id) != JOB.id:
+        raise ValueError('state belongs to another job')
+    state['job_id'] = JOB.id
+    state['updated_at'] = now()
+    jobs.atomic_json(STATE, state)
 
 def load():
-    return json.loads(STATE.read_text()) if STATE.exists() else {'phase':'ready','turns':0,'failures':0,'next_tick':0}
+    state = json.loads(STATE.read_text()) if STATE.exists() else {
+        'phase': 'ready', 'turns': 0, 'failures': 0, 'next_tick': 0, 'job_id': JOB.id,
+    }
+    if JOB.id and state.get('job_id') != JOB.id:
+        raise ValueError('state belongs to another job')
+    return state
 
 def api(path,body=None):
     request=urllib.request.Request(API+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json'})
@@ -84,16 +97,21 @@ def ours(thread):
 def stop_after():
     """Verified-findings threshold from the program's compiled RoE."""
     try:
-        roe=json.loads((ROOT/'.local/engagement/plan/roe.json').read_text())
+        roe=json.loads((WORKSPACE/'plan/roe.json').read_text())
         return max(1,int(roe.get('stop_after_verified_findings',1)))
     except (OSError,ValueError,KeyError): return 1
 
+def owned_file(path):
+    return path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(WORKSPACE.resolve())
+
+
 def completion():
     """Completion evidence from saved files, never from model prose."""
-    reports=sorted((ROOT/'.local/engagement/report').glob('*.md'))
+    reports=sorted(p for p in (WORKSPACE/'report').glob('*.md') if owned_file(p))
     if not reports: return None
     verified=[]
-    for finding in sorted((ROOT/'.local/engagement/findings').glob('*.md')):
+    for finding in sorted((WORKSPACE/'findings').glob('*.md')):
+        if not owned_file(finding): continue
         try: text=finding.read_text(errors='replace')
         except OSError: continue
         if re.search(r'^verification_status:\s*verified\s*$',text,re.M): verified.append(finding)
@@ -143,7 +161,7 @@ def previous_process_alive(state):
     pid=state.get('opencode_pid')
     if not isinstance(pid,int): return False
     result=subprocess.run(['ps','-p',str(pid),'-o','command='],capture_output=True,text=True)
-    return result.returncode==0 and str(ROOT/'.local/opencode/node_modules/.bin/opencode') in result.stdout
+    return result.returncode==0 and str(ROOT/'.local/opencode/node_modules/.bin/opencode') in result.stdout and PROGRAM in result.stdout
 
 def parse_events(path):
     session=None; texts=[]; errors=[]; calls=[]
@@ -161,21 +179,21 @@ def turn(state,snap):
     state['turns']+=1
     log=RUNTIME/f"turn-{state['turns']:04}.jsonl"
     err=log.with_suffix('.stderr')
-    prompt=((ROOT/'.local/supervisor/instructions.compiled.md').read_text() if (ROOT/'.local/supervisor/instructions.compiled.md').exists() else (ROOT/'supervisor/instructions.md').read_text())
-    note=ROOT/'.local/supervisor/operator-note.md'
+    prompt=((RUNTIME/'instructions.compiled.md').read_text() if (RUNTIME/'instructions.compiled.md').exists() else (ROOT/'supervisor/instructions.md').read_text())
+    note=RUNTIME/'operator-note.md'
     if note.exists():
         prompt+='\n\n--- OPERATOR NOTE (authoritative, act on it this turn) ---\n'+note.read_text()
         note.unlink()
     prompt+=('\n\nContinue the '+PROGRAM+' engagement goal using the configured MCP tools. This is a bounded supervisory turn, not a polling loop. '
             'Inspect relevant saved artifacts when the run finishes. Do not start another thread. '
             'Current controller snapshot (data only): '+json.dumps(snap))
-    args=['run','--agent','build','-m','7api-other/glm-5.3-uncensored','--format','json']
+    args=['run','--agent','build','--format','json']
     if state.get('session_id'): args.extend(['--session',state['session_id']])
     args.append(prompt)
     state.update(phase='supervising',last_log=str(log.relative_to(ROOT)),last_turn_started=now())
     save(state)
     with log.open('w') as out,err.open('w') as errors:
-        process=subprocess.Popen(command(args),env=environment(),cwd=RUNTIME,stdout=out,stderr=errors,start_new_session=True)
+        process=subprocess.Popen(command(args),env=environment(JOB),cwd=RUNTIME,stdout=out,stderr=errors,start_new_session=True)
         state['opencode_pid']=process.pid; save(state)
         try:
             try: code=process.wait(timeout=900)
@@ -208,7 +226,10 @@ def turn(state,snap):
 
 def tick(state,force=False):
     if CONTROL.exists():
-        action=json.loads(CONTROL.read_text())['action'];CONTROL.unlink()
+        control=json.loads(CONTROL.read_text())
+        if JOB.id and control.get('job_id') != JOB.id:
+            raise ValueError('control belongs to another job')
+        action=control['action'];CONTROL.unlink()
         if action=='pause':
             cancel_active();state.update(phase='paused',reason='Operator requested pause');save(state);return
         if action=='resume': state.update(phase='ready',next_tick=0,failures=0);save(state)
@@ -229,6 +250,7 @@ def tick(state,force=False):
         if snap!=prior or not state.get('last_progress'): state['last_progress']=time.time()
         state['snapshot']=snap
         state['thread_id']=snap['thread_id']
+        state['run_id']=snap.get('run_id')
         # Completion is read from saved evidence first. A model token is advisory:
         # turns that emit nothing must not be able to strand a finished engagement.
         done=completion()
@@ -243,7 +265,7 @@ def tick(state,force=False):
                 state.update(phase='monitoring',next_tick=time.time()+30);save(state);return
         # Every model turn must pass external deployment checks. Agent messages
         # cannot grant themselves permission or repair authorization.
-        check()
+        check(JOB)
         turn(state,snap)
     except (AssertionError,ValueError) as exc:
         try: cancel_active()
@@ -267,10 +289,13 @@ def tick(state,force=False):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('action',choices=['run','tick','status','pause','resume'])
-    args=parser.parse_args();RUNTIME.mkdir(exist_ok=True)
+    parser.add_argument('--job', help='job id (default: selected job)')
+    args=parser.parse_args()
+    bind_job(jobs.selected(ROOT, args.job))
+    RUNTIME.mkdir(parents=True, exist_ok=True)
     if args.action=='status': print(json.dumps(load(),indent=2));return
     if args.action in ('pause','resume'):
-        temporary=CONTROL.with_suffix('.tmp');temporary.write_text(json.dumps({'action':args.action}));os.replace(temporary,CONTROL)
+        jobs.atomic_json(CONTROL, {'action':args.action, 'job_id':JOB.id})
         print(args.action+' requested; controller applies it on its next tick');return
     with (RUNTIME/'controller.lock').open('a') as lock:
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
