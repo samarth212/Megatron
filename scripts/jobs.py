@@ -163,8 +163,14 @@ def lock(job, name, *, blocking=True):
 
 
 def compose(job, docker='docker'):
-    return [docker, 'compose', '--project-name', job.project, '--env-file', str(job.stack_env),
-            '-f', str(job.root / 'compose.yaml'), '--profile', job.profile]
+    command = [docker, 'compose', '--project-name', job.project, '--env-file', str(job.stack_env),
+               '-f', str(job.root / 'compose.yaml')]
+    override = job.directory / 'compose.override.yaml'
+    if override.is_symlink():
+        raise ValueError('job Compose override cannot be a symlink')
+    if override.is_file():
+        command += ['-f', str(override)]
+    return command + ['--profile', job.profile]
 
 
 def deployment_environment(job):

@@ -82,5 +82,16 @@ class JobTests(unittest.TestCase):
         self.assertEqual(jobs.selected(self.root), new)
 
 
+    def test_compose_override_is_scoped_and_rejects_symlinks(self):
+        a=jobs.create(self.root,'local-lab','job-one')
+        b=jobs.create(self.root,'local-lab','job-two')
+        override=a.directory/'compose.override.yaml'
+        override.write_text('services: {}\n')
+        self.assertIn(str(override),jobs.compose(a))
+        self.assertNotIn(str(override),jobs.compose(b))
+        override.unlink();override.symlink_to(self.root/'outside.yaml')
+        with self.assertRaises(ValueError):jobs.compose(a)
+
+
 if __name__ == '__main__':
     unittest.main()
