@@ -1,4 +1,4 @@
-"""Existing saved-file completion contract, shared by both controllers.
+"""Existing saved-file completion contract, used by the Temporal monitor.
 
 This checks saved status markers and file ownership, not vulnerability truth.
 """

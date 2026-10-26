@@ -138,10 +138,14 @@ services:
       DECEPTICON_NEO4J_URI: bolt://neo4j:7687
       DECEPTICON_NEO4J_USER: neo4j
       DECEPTICON_NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+      DECEPTICON_API_URL: http://127.0.0.1:2024
+      DECEPTICON_ENGAGEMENT: ${BB_ENGAGEMENT:?run configure}
+      DECEPTICON_ENGAGEMENT_WORKSPACE: /workspace
       DECEPTICON_USE_SKILLOGY: '0'
       DECEPTICON_OSINT_EGRESS_HOSTS: ${DECEPTICON_OSINT_EGRESS_HOSTS:-}
     volumes:
       - langgraph:/app/.langgraph_api
+      - ./adapter:/adapter:ro
       - ${BB_WORKSPACE:-./.local/engagement}:/workspace
       - ${BB_WORKSPACE:-./.local/engagement}/plan:/workspace/plan
       - ${BB_WORKSPACE:-./.local/engagement}/.red-approved:/workspace/.red-approved:ro
@@ -158,50 +162,7 @@ services:
     mem_limit: 2g
     restart: unless-stopped
     logging: *logging
-  mcp:
-    image: bug-bounty-langgraph:409ac92
-    command: [python, /adapter/control.py]
-    environment:
-      DECEPTICON_API_URL: http://langgraph:2024
-      DECEPTICON_MCP_TOKEN: ${DECEPTICON_MCP_TOKEN}
-      DECEPTICON_ENGAGEMENT: ${BB_ENGAGEMENT:?run configure}
-      DECEPTICON_ENGAGEMENT_WORKSPACE: /workspace
-      BB_TARGETS: ${BB_TARGETS:-["http://lab"]}
-      BB_CREDENTIALS: ${BB_CREDENTIALS:-{}}
-      DO_NOT_TRACK: '1'
-    volumes:
-      - ${BB_WORKSPACE:-./.local/engagement}:/workspace:ro
-      - ./supervisor:/adapter:ro
-    ports: ['127.0.0.1:${BB_MCP_PORT:-18765}:8765']
-    networks: [control]
-    depends_on:
-      langgraph: {condition: service_healthy}
-    healthcheck:
-      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',8765),timeout=2).close()"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    restart: unless-stopped
-    logging: *logging
-  artifacts:
-    image: bug-bounty-langgraph:409ac92
-    command: [python, /adapter/artifacts.py]
-    environment:
-      DECEPTICON_MCP_TOKEN: ${DECEPTICON_MCP_TOKEN}
-      ARTIFACT_ROOT: /workspace
-      DO_NOT_TRACK: '1'
-    volumes:
-      - ./supervisor:/adapter:ro
-      - ${BB_WORKSPACE:-./.local/engagement}:/workspace:ro
-    ports: ['127.0.0.1:${BB_ARTIFACTS_PORT:-18766}:8766']
-    networks: [control]
-    healthcheck:
-      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',8766),timeout=2).close()"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    restart: unless-stopped
-    logging: *logging
+
 networks:
   control: {}
   labnet: {internal: true}

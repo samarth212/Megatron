@@ -59,7 +59,7 @@ def check(job=None):
     net = json.loads(docker('network', 'inspect', f'{project}_labnet'))[0]
     assert net['Internal'], 'Lab network has external routing'
     checks = {'authorization_digest': True, 'internal_network': True, 'program': job.program, 'job_id': job.id, 'profile': mode}
-    for service in [sandbox_service, 'langgraph', 'mcp']:
+    for service in [sandbox_service, 'langgraph']:
         info = json.loads(docker('inspect', f'{project}-{service}-1'))[0]
         if not info['State']['Running']:
             raise RuntimeError(f'{service} not running')
@@ -82,7 +82,8 @@ def check(job=None):
             # writable (opplan/artifact-registry commits) — a read-only plan
             # mount hard-gates Decepticon's workflow with file_not_found.
             assert any(m['Destination'] == '/workspace/.red-approved' and not m['RW'] for m in mounts), 'approval marker must mount read-only'
-        if service in ('langgraph', 'mcp'):
+        if service == 'langgraph':
+            assert any(m['Destination']=='/adapter' and mount_source_matches(m['Source'],ROOT/'adapter') and not m['RW'] for m in info['Mounts']), 'launch adapter must mount read-only'
             assert networks == {f'{project}_control'}, f'{service} on unexpected networks: {networks}'
             mounts = info['Mounts']
             assert any(m['Destination'] == '/workspace' and mount_source_matches(m['Source'], job.workspace)

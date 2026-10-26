@@ -25,7 +25,7 @@ class DeploymentIsolationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ['lab/scope.md', 'supervisor/instructions.md']:
+        for name in ['lab/scope.md']:
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((SOURCE / name).read_bytes())
@@ -43,7 +43,7 @@ class DeploymentIsolationTests(unittest.TestCase):
             'HostConfig':{'PortBindings':{}}, 'Config':{'Env':[]},
             'Mounts':[{'Destination':'/workspace','Source':str(workspace),'RW':True},
                       {'Destination':'/workspace/plan','Source':str(workspace/'plan'),'RW':True},
-                      {'Destination':'/workspace/.red-approved','Source':str(workspace/'.red-approved'),'RW':False}]}])
+                      {'Destination':'/workspace/.red-approved','Source':str(workspace/'.red-approved'),'RW':False}, {'Destination':'/adapter','Source':str(preflight.ROOT/'adapter'),'RW':False}]}])
 
     def test_docker_inspection_helper_needs_no_job_or_stack_secrets(self):
         with patch.object(preflight.subprocess, 'check_output', return_value='[]') as inspect, patch.object(jobs, 'deployment_environment', side_effect=AssertionError('inspection must not load stack secrets')):
@@ -66,7 +66,7 @@ class DeploymentIsolationTests(unittest.TestCase):
                 self.assertEqual(args[-1], self.a.project + '_labnet')
                 return '[{"Internal":true}]'
             service = args[-1].removeprefix(self.a.project + '-').removesuffix('-1')
-            self.assertIn(service, ['sandbox','langgraph','mcp'])
+            self.assertIn(service, ['sandbox','langgraph'])
             return self.inspect(self.a, service)
         result = types.SimpleNamespace(stdout='{"applied":true,"enforce":true}\n', returncode=0)
         with patch.object(preflight, 'docker', side_effect=docker), patch.object(preflight.subprocess, 'run', return_value=result) as commands:
@@ -116,14 +116,19 @@ class DeploymentIsolationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads(result.stdout)
             self.assertEqual(config['name'], job.project)
-            for service in ['sandbox', 'langgraph', 'mcp', 'artifacts']:
+            self.assertNotIn('mcp',config['services'])
+            self.assertNotIn('artifacts',config['services'])
+            adapter=next(v for v in config['services']['langgraph']['volumes'] if v['target']=='/adapter')
+            self.assertTrue(adapter['read_only'])
+            self.assertEqual(config['services']['langgraph']['environment']['DECEPTICON_ENGAGEMENT'],job.id)
+            for service in ['sandbox', 'langgraph']:
                 workspace = next(v for v in config['services'][service]['volumes'] if v['target'] == '/workspace')
                 self.assertEqual(Path(workspace['source']).resolve(), job.workspace.resolve())
-            for service, key in [('langgraph','api'),('mcp','mcp'),('artifacts','artifacts')]:
+            for service, key in [('langgraph','api')]:
                 port = config['services'][service]['ports'][0]
                 self.assertEqual(int(port['published']), job.ports[key])
                 self.assertEqual(port['host_ip'], '127.0.0.1')
-            credentials = json.loads(config['services']['mcp']['environment']['BB_CREDENTIALS'])
+            credentials = json.loads(config['services']['langgraph']['environment']['BB_CREDENTIALS'])
             self.assertEqual(credentials['alice'], 'alice-lab-only')
             configs.append(config)
         volume_names = [{v['name'] for v in c['volumes'].values()} for c in configs]

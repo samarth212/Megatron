@@ -122,20 +122,19 @@ def configure_job(job):
     provider = json.loads((LOCAL / 'secrets/provider.json').read_text())
     private_json(job.secrets / 'provider.json', provider)
     path = job.secrets / 'runtime.json'
-    runtime = json.loads(path.read_text()) if path.exists() else {k: secrets.token_hex(24) for k in ['POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'LITELLM_MASTER_KEY', 'LITELLM_SALT_KEY', 'DECEPTICON_MCP_TOKEN']}
+    runtime = json.loads(path.read_text()) if path.exists() else {k: secrets.token_hex(24) for k in ['POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'LITELLM_MASTER_KEY', 'LITELLM_SALT_KEY']}
     runtime['LITELLM_MASTER_KEY'] = 'sk-' + runtime['LITELLM_MASTER_KEY'].removeprefix('sk-')
     private_json(path, runtime)
 
     osint = ','.join(program.get('osint_egress_hosts') or [])
-    values = {**runtime, 'CUSTOM_OPENAI_API_BASE': provider['base_url'], 'CUSTOM_OPENAI_API_KEY': provider['api_key'], 'CUSTOM_OPENAI_MODEL': provider['model'], 'DECEPTICON_MODEL': 'custom/' + provider['model'], 'DECEPTICON_AUTH_PRIORITY': 'custom_openai_api', 'DECEPTICON_MODEL_PROFILE': 'max', 'DECEPTICON_TELEMETRY': 'off', 'DECEPTICON_OSINT_EGRESS_HOSTS': osint, 'DO_NOT_TRACK': '1', 'LANGCHAIN_TRACING_V2': 'false',
+    values = {**{key:runtime[key] for key in ['POSTGRES_PASSWORD','NEO4J_PASSWORD','LITELLM_MASTER_KEY','LITELLM_SALT_KEY']}, 'CUSTOM_OPENAI_API_BASE': provider['base_url'], 'CUSTOM_OPENAI_API_KEY': provider['api_key'], 'CUSTOM_OPENAI_MODEL': provider['model'], 'DECEPTICON_MODEL': 'custom/' + provider['model'], 'DECEPTICON_AUTH_PRIORITY': 'custom_openai_api', 'DECEPTICON_MODEL_PROFILE': 'max', 'DECEPTICON_TELEMETRY': 'off', 'DECEPTICON_OSINT_EGRESS_HOSTS': osint, 'DO_NOT_TRACK': '1', 'LANGCHAIN_TRACING_V2': 'false',
               'BB_PROGRAM': program['name'], 'BB_ENGAGEMENT': job.engagement, 'BB_PROFILE': 'live' if not lab else 'lab',
               'BB_TARGETS': json.dumps(['http://' + t for t in program['targets']] if not lab else ['http://lab']),
               'BB_CREDENTIALS': json.dumps(program.get('credentials') or {}, sort_keys=True),
               'BB_STOP_AFTER': str(int(program.get('stop_after_verified_findings', 1))),
               'BB_JOB_ID': job.id, 'BB_COMPOSE_PROJECT': job.project,
               'BB_WORKSPACE': str(job.workspace), 'BB_STACK_ENV': str(job.stack_env),
-              'BB_API_PORT': str(job.ports['api']), 'BB_MCP_PORT': str(job.ports['mcp']),
-              'BB_ARTIFACTS_PORT': str(job.ports['artifacts'])}
+              'BB_API_PORT': str(job.ports['api'])}
     env = job.stack_env
     if any('\n' in v or '\r' in v or "'" in v for v in values.values()):
         raise ValueError('Invalid environment value')
@@ -184,23 +183,6 @@ def configure_job(job):
 
     supervisor = job.supervisor
     supervisor.mkdir(exist_ok=True)
-    permissions = {'*': 'deny'}
-    permissions['artifacts_list_artifacts'] = 'allow'
-    permissions['artifacts_read_artifact'] = 'allow'
-    for tool in ['list_graphs', 'list_engagements', 'start_engagement', 'engagement_status', 'engagement_state', 'engagement_findings', 'send_message', 'transcript', 'watch', 'cancel_engagement']:
-        permissions['investigator_decepticon_' + tool] = 'allow'
-    instructions = (ROOT / 'supervisor/instructions.md').read_text()
-    instructions = (instructions
-                    .replace('{PROGRAM}', job.engagement)
-                    .replace('{TARGETS}', ', '.join(program['targets']))
-                    .replace('{STOP_AFTER}', str(int(program.get('stop_after_verified_findings', 1)))))
-    config = {'$schema': 'https://opencode.ai/config.json', 'model': '7api-other/' + provider['model'], 'small_model': '7api-other/' + provider['model'], 'share': 'disabled', 'autoupdate': False,
-              'provider': {'7api-other': {'npm': '@ai-sdk/openai-compatible', 'name': '7api', 'options': {'baseURL': provider['base_url'], 'apiKey': '{env:SEVEN_API_KEY}'}, 'models': {provider['model']: {'name': provider['model'], 'limit': {'context': 128000, 'output': 8192}}}}},
-              'mcp': {name: {'type': 'remote', 'url': f'http://127.0.0.1:{port}/mcp', 'headers': {'Authorization': 'Bearer {env:DECEPTICON_MCP_TOKEN}'}, 'oauth': False, 'timeout': 60000} for name, port in [('investigator', job.ports['mcp']), ('artifacts', job.ports['artifacts'])]},
-              'permission': permissions,
-              'agent': {'build': {'prompt': instructions, 'permission': permissions}}}
-    private_json(supervisor / 'opencode.json', config)
-    (supervisor / 'instructions.compiled.md').write_text(instructions)
     private_json(job.directory / 'program.json', program)
     jobs.activate(job)
     print(f'Job: {job.id} ({job.program})')

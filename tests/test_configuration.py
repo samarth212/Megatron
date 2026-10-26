@@ -11,7 +11,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import configure
 import jobs
-import opencode
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -21,7 +20,7 @@ class ConfigurationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ['lab/scope.md', 'supervisor/instructions.md']:
+        for name in ['lab/scope.md']:
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((SOURCE / name).read_bytes())
@@ -53,9 +52,8 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(roe['engagement_name'], job.id)
             env = job.stack_env.read_text()
             self.assertIn(str(job.workspace), env)
-            config = json.loads((job.supervisor / 'opencode.json').read_text())
-            self.assertIn(str(job.ports['mcp']), config['mcp']['investigator']['url'])
-        keys = [json.loads((j.secrets / 'runtime.json').read_text())['DECEPTICON_MCP_TOKEN'] for j in [a, b]]
+            self.assertFalse((job.supervisor/'opencode.json').exists())
+        keys = [json.loads((j.secrets/'runtime.json').read_text())['LITELLM_MASTER_KEY'] for j in [a,b]]
         self.assertNotEqual(*keys)
         self.assertEqual(jobs.selected(self.root), b)
         self.assertFalse((self.root / '.local/engagement').exists())
@@ -85,23 +83,21 @@ class ConfigurationTests(unittest.TestCase):
             'base_url':'https://other.invalid/v1', 'api_key':'other-test-only', 'model':'another',
         })
         b = self.configure(job_id='job-two')
-        with patch.object(opencode, 'ROOT', self.root):
-            self.assertEqual(opencode.environment(a)['SEVEN_API_KEY'], 'test-only')
-            self.assertEqual(opencode.environment(b)['SEVEN_API_KEY'], 'other-test-only')
-        one = json.loads((a.supervisor/'opencode.json').read_text())
-        two = json.loads((b.supervisor/'opencode.json').read_text())
-        self.assertNotEqual(one['model'], two['model'])
+        env_a,env_b=jobs.deployment_environment(a),jobs.deployment_environment(b)
+        self.assertEqual(env_a['CUSTOM_OPENAI_API_KEY'],'test-only')
+        self.assertEqual(env_b['CUSTOM_OPENAI_API_KEY'],'other-test-only')
+        self.assertNotEqual(env_a['DECEPTICON_MODEL'],env_b['DECEPTICON_MODEL'])
 
-    def test_opencode_uses_job_credentials_and_session_storage(self):
-        a = self.configure(job_id='job-one')
-        b = self.configure(job_id='job-two')
-        with patch.object(opencode, 'ROOT', self.root):
-            env_a = opencode.environment(a)
-            env_b = opencode.environment(b)
-        self.assertNotEqual(env_a['DECEPTICON_MCP_TOKEN'], env_b['DECEPTICON_MCP_TOKEN'])
-        self.assertNotEqual(env_a['XDG_DATA_HOME'], env_b['XDG_DATA_HOME'])
-        self.assertEqual(env_a['BB_JOB_ID'], a.id)
-        self.assertTrue(env_a['OPENCODE_CONFIG'].startswith(str(a.directory)))
+    def test_submitted_job_cannot_be_reconfigured(self):
+        a=self.configure(job_id='job-one')
+        jobs.atomic_json(a.supervisor/'temporal-submission.json',{'job_id':a.id})
+        with self.assertRaisesRegex(ValueError,'Temporal submission'):self.configure(job_id=a.id)
+
+    def test_no_outer_model_configuration_is_generated(self):
+        a=self.configure(job_id='job-one')
+        self.assertFalse((a.supervisor/'opencode.json').exists())
+        self.assertFalse((a.supervisor/'instructions.compiled.md').exists())
+        self.assertNotIn('DECEPTICON_MCP_TOKEN',jobs.deployment_environment(a))
 
 
 if __name__ == '__main__':

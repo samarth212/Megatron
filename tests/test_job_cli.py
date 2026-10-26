@@ -16,7 +16,7 @@ class JobCliTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='megatron jobs ')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for directory in ['scripts', 'lab', 'supervisor']:
+        for directory in ['scripts', 'lab']:
             shutil.copytree(SOURCE / directory, self.root / directory,
                             ignore=shutil.ignore_patterns('__pycache__'))
         secrets = self.root / '.local/secrets'
@@ -34,29 +34,17 @@ class JobCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def test_configure_status_and_pause_remain_with_the_requested_job(self):
-        self.run_cli('configure.py', '--job', 'lab-one', '--program', 'local-lab')
-        one = self.root / '.local/jobs/lab-one'
-        original_scope = (one / 'engagement/plan/roe.json').read_bytes()
-        (one / 'supervisor/state.json').write_text(json.dumps({
-            'job_id':'lab-one', 'phase':'monitoring', 'thread_id':'thread-one',
-            'run_id':'run-one', 'session_id':'session-one',
-        }))
-        self.run_cli('configure.py', '--job', 'lab-two', '--program', 'local-lab')
-        two = self.root / '.local/jobs/lab-two'
-        state_one = json.loads(self.run_cli('supervise.py', 'status', '--job', 'lab-one'))
-        state_two = json.loads(self.run_cli('supervise.py', 'status'))
-        self.assertEqual(state_one['thread_id'], 'thread-one')
-        self.assertEqual(state_one['run_id'], 'run-one')
-        self.assertEqual(state_two['job_id'], 'lab-two')
-        self.assertEqual(state_two['phase'], 'ready')
-        self.run_cli('supervise.py', 'pause', '--job', 'lab-one')
-        control = json.loads((one / 'supervisor/control.json').read_text())
-        self.assertEqual(control, {'action':'pause', 'job_id':'lab-one'})
-        self.assertFalse((two / 'supervisor/control.json').exists())
-        self.assertEqual((one / 'engagement/plan/roe.json').read_bytes(), original_scope)
-        self.assertFalse((self.root / '.local/engagement').exists())
-        self.assertFalse((self.root / '.local/supervisor').exists())
+    def test_configure_two_jobs_preserves_scope_and_provider_separation(self):
+        self.run_cli('configure.py','--job','lab-one','--program','local-lab')
+        one=self.root/'.local/jobs/lab-one'
+        original=(one/'engagement/plan/roe.json').read_bytes()
+        self.run_cli('configure.py','--job','lab-two','--program','local-lab')
+        two=self.root/'.local/jobs/lab-two'
+        self.assertEqual((one/'engagement/plan/roe.json').read_bytes(),original)
+        self.assertNotEqual((one/'secrets/runtime.json').read_bytes(),(two/'secrets/runtime.json').read_bytes())
+        self.assertFalse((one/'supervisor/opencode.json').exists())
+        self.assertFalse((two/'supervisor/opencode.json').exists())
+        self.assertFalse((self.root/'.local/engagement').exists())
 
     def test_live_job_approval_is_bound_to_the_selected_scope(self):
         directory = self.root / 'programs/test-program'

@@ -83,12 +83,10 @@ No production remediation is inferred from this test.
     assert validate_finding_document(workspace,'findings/FIND-001.md').valid
     reports = workspace/'report'; reports.mkdir()
     (reports/'security-assessment-report.md').write_text(f'# Scripted test fixture: {job}\n\nNo real vulnerability or agent reasoning was tested.\n\nEvidence: ../findings/evidence/verification.json\n')
-    # Exercise the real supervisor completion function in this worker process.
+    # Exercise the same saved-file check used by the Temporal monitor.
     sys.path.insert(0,'/repo/scripts')
-    import supervise
-    supervise.ROOT = root
-    supervise.WORKSPACE = workspace
-    completed = supervise.completion()
+    from completion import saved_completion
+    completed=saved_completion(root,workspace)
     assert completed == {'reports':[job+'/report/security-assessment-report.md'], 'verified':[job+'/findings/FIND-001.md']}, completed
     print(json.dumps({'job':job,'test_fixture':True,'validated':True,'completion':completed}))
 

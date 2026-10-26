@@ -26,16 +26,16 @@ elif action=='lock':
                 time.sleep(30)
     except BlockingIOError:sys.exit(9)
 elif action=='publish':
-    import supervise
-    job=jobs.load(root,sys.argv[4]);supervise.ROOT=root;supervise.bind_job(job)
+    from completion import saved_completion
+    job=jobs.load(root,sys.argv[4])
     for i in range(30):
         jobs.activate(job)
-        supervise.save({'phase':'monitoring','thread_id':job.id+'-thread','run_id':job.id+'-run','revision':i})
+        jobs.atomic_json(job.supervisor/'state.json',{'job_id':job.id,'phase':'monitoring','thread_id':job.id+'-thread','run_id':job.id+'-run','revision':i})
     (job.workspace/'findings').mkdir(parents=True)
     (job.workspace/'report').mkdir()
     (job.workspace/'findings/fixture.md').write_text('test_fixture: true\nverification_status: verified\n')
     (job.workspace/'report/fixture.md').write_text('Synthetic routing fixture for '+job.id)
-    result=supervise.completion()
+    result=saved_completion(root,job.workspace)
     assert result and all('/'+job.id+'/' in p for values in result.values() for p in values)
     jobs.atomic_json(job.directory/'routing-result.json',result)
 '''

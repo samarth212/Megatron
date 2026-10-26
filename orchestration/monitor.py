@@ -16,6 +16,7 @@ TERMINAL = {'success','error','interrupted','timeout'}
 ACTIVE = {'pending','running'}
 
 READ_SCRIPT = '''import asyncio,hashlib,json,sys
+sys.path.insert(0,'/adapter')
 import control
 async def inspect():
     handles=json.loads(sys.argv[1])
@@ -32,6 +33,7 @@ asyncio.run(inspect())
 '''
 
 STOP_SCRIPT = '''import asyncio,json,sys
+sys.path.insert(0,'/adapter')
 import control
 async def stop():
     handles=json.loads(sys.argv[1])
@@ -62,7 +64,7 @@ class Monitor:
     @staticmethod
     def _command(job, source, handles):
         command=jobs.compose(job,shutil.which('docker') or '/usr/local/bin/docker')
-        response=subprocess.run(command+['exec','-T','mcp','python','-c',source,json.dumps(asdict(handles))],
+        response=subprocess.run(command+['exec','-T','langgraph','python','-c',source,json.dumps(asdict(handles))],
             cwd=job.root,env=jobs.deployment_environment(job),capture_output=True,text=True,check=True,timeout=20)
         return json.loads(response.stdout)
 

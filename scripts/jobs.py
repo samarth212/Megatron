@@ -81,7 +81,7 @@ class Job:
     @property
     def ports(self):
         offset = self.slot * 10
-        return {'api': 12024 + offset, 'mcp': 18765 + offset, 'artifacts': 18766 + offset}
+        return {'api': 12024 + offset}
 
     @property
     def api(self):
@@ -184,8 +184,7 @@ def deployment_environment(job):
             'BB_JOB_ID': job.id, 'BB_ENGAGEMENT': job.engagement,
             'BB_WORKSPACE': str(job.workspace), 'BB_STACK_ENV': str(job.stack_env),
             'BB_COMPOSE_PROJECT': job.project,
-            'BB_API_PORT': str(job.ports['api']), 'BB_MCP_PORT': str(job.ports['mcp']),
-            'BB_ARTIFACTS_PORT': str(job.ports['artifacts']),
+            'BB_API_PORT': str(job.ports['api']),
         }
         for key, value in expected.items():
             if env.get(key) != value:

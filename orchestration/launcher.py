@@ -11,7 +11,8 @@ from uuid import UUID
 import jobs
 from orchestration.models import LaunchResult, workflow_id
 
-START_SCRIPT = '''import asyncio,json
+START_SCRIPT = '''import asyncio,json,sys
+sys.path.insert(0,'/adapter')
 import control
 async def launch():
     result = await control.decepticon_start_engagement()
@@ -43,7 +44,7 @@ class Launcher:
     @staticmethod
     def _dispatch(job):
         command = jobs.compose(job, shutil.which('docker') or '/usr/local/bin/docker')
-        result = subprocess.run(command + ['exec','-T','mcp','python','-c',START_SCRIPT],
+        result = subprocess.run(command + ['exec','-T','langgraph','python','-c',START_SCRIPT],
             cwd=job.root, env=jobs.deployment_environment(job),
             capture_output=True, text=True, check=True, timeout=60)
         return json.loads(result.stdout)
