@@ -45,6 +45,11 @@ class DeploymentIsolationTests(unittest.TestCase):
                       {'Destination':'/workspace/plan','Source':str(workspace/'plan'),'RW':True},
                       {'Destination':'/workspace/.red-approved','Source':str(workspace/'.red-approved'),'RW':False}]}])
 
+    def test_docker_inspection_helper_needs_no_job_or_stack_secrets(self):
+        with patch.object(preflight.subprocess, 'check_output', return_value='[]') as inspect, patch.object(jobs, 'deployment_environment', side_effect=AssertionError('inspection must not load stack secrets')):
+            self.assertEqual(preflight.docker('network', 'inspect', self.a.project + '_labnet'), '[]')
+        inspect.assert_called_once_with([preflight.DOCKER, 'network', 'inspect', self.a.project + '_labnet'], text=True, cwd=preflight.ROOT)
+
     def test_preflight_checks_only_the_explicit_job(self):
         def docker(*args):
             if args[0] == 'network':

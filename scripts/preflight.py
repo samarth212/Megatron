@@ -21,7 +21,7 @@ DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
 
 
 def docker(*args):
-    return subprocess.check_output([DOCKER, *args], text=True, cwd=ROOT, env=jobs.deployment_environment(job))
+    return subprocess.check_output([DOCKER, *args], text=True, cwd=ROOT)
 
 
 def check(job=None):
