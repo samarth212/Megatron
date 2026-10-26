@@ -7,7 +7,7 @@ PROGRAM_ARG = $(if $(PROGRAM),--program $(PROGRAM))
 COMPOSE = $(PYTHON) scripts/stack.py $(JOB_ARG)
 PIN = 409ac92c0c3ee297cc74fbe0e5fdbe259168f42e
 
-.PHONY: configure build pull up preflight provider-check approve run tick status test stop wordlists panel
+.PHONY: configure build pull up preflight provider-check approve run tick status test test-runtime stop wordlists panel
 wordlists:
 	@test -d .local/wordlists/seclists || git clone --depth 1 https://github.com/danielmiessler/SecLists.git .local/wordlists/seclists
 	@test -d .local/wordlists/nuclei-templates || git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git .local/wordlists/nuclei-templates
@@ -45,3 +45,9 @@ stop:
 	$(COMPOSE) stop
 panel:
 	$(PYTHON) scripts/panel.py $(PANEL_ARGS)
+
+# No target access, model requests, or provider configuration required.
+test-runtime:
+	$(DOCKER) build --network none -t megatron-langgraph:409ac92-guards1 -f deployment/runtime.Dockerfile deployment
+	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" megatron-langgraph:409ac92-guards1 python -m unittest discover -s /tests -v
+	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -e DECEPTICON_MCP_TOKEN=offline-test-only -v "$(CURDIR)/supervisor:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:409ac92-guards1 python -m unittest discover -s /tests -p test_adapters.py -v

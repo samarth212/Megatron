@@ -146,6 +146,36 @@ service identities, and preflight boundaries. When the Compose CLI is installed,
 tests render both stacks locally without starting containers. Adapter tests
 still require the pinned Decepticon image and otherwise skip.
 
-Actual concurrent agent execution, crash recovery inside containers, and live
-network isolation require a separate authorized integration run. Temporal,
-stronger evidence acceptance, and version-bound human approval remain later work.
+A full concurrent investigate-to-verified-report run and live network isolation
+require separate integration checks. Temporal, stronger evidence acceptance,
+and version-bound human approval remain later work.
+
+## Runtime guard fixes
+
+Megatron builds `megatron-langgraph:409ac92-guards1` on top of the pinned
+Decepticon image. The tracked patches in `deployment/runtime/` check the exact
+upstream source hashes and refuse to apply to unexpected versions. The upstream
+checkout is unchanged. `make build` includes this image; Compose uses it for
+LangGraph. Existing containers need recreation to use the new image.
+
+- Tool calls share the configured concurrency limit across agents, sync/async
+  handlers, and worker processes within a job. Slots live on that job's private
+  checkpoint volume. Process death, exceptions, and cancellation release slots.
+- When a USD budget is enabled, accounting is checked before every model call.
+  Outages, failed HTTP requests, malformed data, and invalid spending values
+  block the call instead of allowing unaccounted spending. Budget caps remain
+  opt-in through `DECEPTICON_BUDGET__ENGAGEMENT_USD` and
+  `DECEPTICON_BUDGET__PER_AGENT_USD` in the private job environment.
+
+Run `make test-runtime` for offline runtime and adapter tests. It builds only the
+small runtime layer, disables container networking, and mounts no credentials.
+The runtime tests cover shared limits, mixed sync/async work, separate processes,
+process death, cancelled waiters, handler errors, accounting outages, stale-cache
+avoidance, and malformed accounting responses.
+
+These controls count tool calls, not every connection a command opens internally.
+Spend checks use recorded charges, not reservations: concurrent requests and
+provider accounting delays can still overshoot a cap. A valid pricing setup is
+required; a zero-priced route cannot measure actual charges. Crash recovery does
+not guarantee exactly-once effects on a target, and a full concurrent
+investigate-to-verified-report run remains a separate integration check.
