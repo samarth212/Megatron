@@ -556,7 +556,7 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
    <li><b>Controller</b> (run under launchd) keeps the engagement alive, ticking every ~15s, and wakes the
        agent only when a decision is needed. It never tests a target itself.</li>
    <li><b>OpenCode</b> makes one bounded decision per turn; <b>Decepticon</b> does the actual investigation,
-       verification and report drafting. Evidence lands in <code>.local/engagement/</code>.</li>
+       verification and report drafting. Evidence lands in <code>.local/jobs/&lt;job-id&gt;/engagement/</code>.</li>
   </ul>
   <p>The panel and the controller talk only through files and <code>make</code>/<code>service</code> commands,
   so either can run without the other.</p>
@@ -570,11 +570,11 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
    <tr><td><b>Scope &amp; approval</b></td><td>Compiled engagement, window, in-scope targets, and whether <code>roe.json</code> is approved (exact-byte match).</td></tr>
    <tr><td><b>Evidence</b></td><td>Findings, how many are <code>verified</code>, and draft reports saved.</td></tr>
    <tr><td><b>Agent activity</b></td><td>The live Decepticon run from the LangGraph API: run status, message count, the active graph node, which subagents (e.g. <code>finding_verifier</code>, <code>finding_reporter</code>) have been working, and a feed of the most recent agent messages and tool calls. The Supervisor card's &ldquo;Last turn&rdquo; shows the OpenCode supervisor's own tool use.</td></tr>
-   <tr><td><b>Job output</b></td><td>Live tail of the last action. One job runs at a time.</td></tr>
+   <tr><td><b>Job output</b></td><td>Live tail of the last panel action. Controllers for other jobs keep running.</td></tr>
   </table>
 
   <h3>First time for a program (or after any scope change)</h3>
-  <p>Pick the program in the top-right dropdown, then in order:</p>
+  <p>Select an existing job, or pick a program and click New job. Then:</p>
   <ol>
    <li><b>Apply / Configure</b> &mdash; compiles <code>roe.json</code>. For a live program this <b class="a">clears any prior approval</b>.</li>
    <li><b>Stack up</b> &mdash; starts the pinned containers. Needs the Docker daemon first (<code>colima start</code>).</li>
@@ -601,7 +601,7 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
   <h3>Safety</h3>
   <ul>
    <li>Only a fixed allowlist of actions runs; free-form commands are rejected.</li>
-   <li>Secret files (<code>stack.env</code>, <code>provider.json</code>, <code>runtime.json</code>) are never read or shown. Scope is shown because it's authorization, not a credential.</li>
+   <li>Secret file contents (<code>stack.env</code>, <code>provider.json</code>, <code>runtime.json</code>) are never returned to the browser. Scope is shown because it's authorization, not a credential.</li>
    <li>Anyone on your tailnet with the token link can drive the rig, including Approve. Rotate by deleting <code>.local/secrets/panel.token</code> and relaunching.</li>
   </ul>
  </div>

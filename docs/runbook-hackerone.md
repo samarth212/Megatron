@@ -57,10 +57,10 @@ before anything compiles.
 ## 3. Configure, approve, verify
 
 ```sh
-make configure PROGRAM=<program-name>   # compiles roe.json, clears old approval
-make approve                            # YOUR signature on the exact bytes
-make up                                 # boots the live profile (sandbox-live + targetnet)
-make preflight                          # proves scope, isolation, firewall
+make configure PROGRAM=<program-name> JOB=my-investigation  # new isolated job
+make approve JOB=my-investigation        # approval of this job’s exact scope bytes
+make up JOB=my-investigation             # boots this job’s live profile
+make preflight JOB=my-investigation      # checks this job’s deployment
 ```
 
 What `preflight` proves before a single request goes out:
@@ -85,7 +85,7 @@ make tick       # one bounded supervisory turn
 Per turn: preflight re-checks → OpenCode supervises → Decepticon
 investigates through the scoped path → rate limits enforced in middleware +
 nftables → findings need independent reproduction (positive + negative
-controls) → draft report lands in `.local/engagement/report/`.
+controls) → draft report lands in `.local/jobs/<job-id>/engagement/report/`.
 
 ```sh
 make status     # phase, snapshot, verified findings
@@ -95,7 +95,7 @@ make status     # phase, snapshot, verified findings
 
 The controller stops itself at `report_review` — one verified finding +
 draft report, or a blocker/coverage conclusion. **Nothing is ever submitted
-automatically.** You read the draft in `.local/engagement/report/`, verify
+automatically.** You read the draft in `.local/jobs/<job-id>/engagement/report/`, verify
 the evidence chain yourself (raw requests, timestamps, controls), and
 submit through HackerOne's UI manually if it holds up.
 

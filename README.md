@@ -1,79 +1,31 @@
-# Local bug-bounty agent lab
+# Megatron
 
-OpenCode supervises an unchanged, pinned Decepticon deployment. Both use
-`glm-5.3-uncensored` through 7api. A durable local controller owns liveness and
-wakes OpenCode when a decision is needed; Decepticon owns the investigation,
-independent verification and reporting.
+A local bug-bounty research workspace built from the previous prototype.
+Decepticon handles investigation, independent verification, and reporting.
+OpenCode and the Python controller still provide supervision; Temporal is not
+implemented yet.
 
-Only the synthetic application in [lab/scope.md](lab/scope.md) is authorized. No
-real target, no external submission.
+Each investigation now has its own job ID, scope, evidence, controller state,
+model configuration, and Docker project. The authorized local fixture is described
+in [lab/scope.md](lab/scope.md). Live assets require separate operator authorization.
+Nothing submits reports automatically.
 
-## Architecture
+## Current flow
 
-```
- launchd ──▶ controller ──▶ OpenCode ──▶ Decepticon ──▶ .local/engagement/
-             (liveness)     (decides)    (investigates)  evidence, findings,
-                 ▲                            │           report
-                 └────── saved evidence ◀──────┘
-```
-
-- **Controller** (`scripts/supervise.py`) — durable state, single-controller
-  lock, retry backoff, duplicate-run prevention. It never tests a target.
-- **OpenCode** — makes the supervisory decision for one bounded turn using only
-  allowlisted MCP tools.
-- **Decepticon** — runs its own `bug-bounty` workflow: investigate, verify with
-  independent reproduction, draft the report. Source is unmodified.
-- **Artifacts** (`supervisor/artifacts.py`) — read-only, paginated access to
-  saved evidence.
-
-Completion is read from files, not model prose: a draft report plus a finding
-marked `verification_status: verified` moves the controller to `report_review`.
-Scope or isolation failures cancel and stop. Transient outages back off and
-retry. A draft is never submitted automatically.
-
-## Operation
-
-```sh
-make pull           # pull only the pinned external base images (up uses --pull never)
-make up             # start pinned images; never rebuilds or pulls implicitly
-make preflight      # authorization, network, mounts, firewall, connectivity
-make tick           # one bounded supervisory turn, then return
-make run            # persistent controller in the foreground
-make status         # saved state and live container status
-make test           # controller and adapter boundary tests
-make stop           # stop this project's containers; preserve evidence
+```text
+panel / CLI → job-specific controller → OpenCode → Decepticon
+                         ↑                           │
+                         └──── saved job evidence ───┘
 ```
 
-Background service:
-
-```sh
-python3 scripts/service.py install|start|status|stop
-python3 scripts/supervise.py pause|resume
-```
-
-`resume` takes effect on the next tick; an in-flight model call finishes first.
-This v1 admits one local lab job.
-
-## Layout
-
-| Path | Purpose |
-|---|---|
-| `compose.yaml` | Control and internal lab networks, local-only API bindings, persistent graph storage, no Docker socket in agents |
-| `supervisor/control.py` | Launch adapter fixing target, name, workflow and credentials |
-| `supervisor/artifacts.py` | Read-only saved-evidence access |
-| `scripts/` | Configure, preflight, provider check, controller, service |
-| `lab/` | Synthetic vulnerable application and its scope |
-| `.local/` | Ignored: evidence, supervisor state, credentials, upstream pin |
-
-The sandbox has no Internet route. Authorization is verified before supervisory
-work, and a separate image layer supplies nftables without editing upstream
-Decepticon source.
+Decepticon keeps its existing research → verification → reporting workflow.
+This change separates jobs; it does not add another verifier or change how
+vulnerabilities are assessed.
 
 ## Setup
 
-Requires macOS with a Docker daemon (Colima or Docker Desktop), Python 3 and
-Node/npm. Pins: OpenCode `1.19.3`, Decepticon
-`409ac92c0c3ee297cc74fbe0e5fdbe259168f42e`.
+Requires macOS, Python 3, Node/npm, and Docker Compose. Pins: OpenCode `1.19.3`,
+Decepticon `409ac92c0c3ee297cc74fbe0e5fdbe259168f42e`.
 
 ```sh
 mkdir -p .local/upstream .local/opencode .local/secrets
@@ -83,24 +35,117 @@ git -C .local/upstream/decepticon checkout --detach 409ac92c0c3ee297cc74fbe0e5fd
 npm install --prefix .local/opencode --save-exact opencode-ai@1.19.3
 ```
 
-Write `.local/secrets/provider.json` with `base_url`, `api_key` and `model`.
-Endpoint `https://7api.st/v1`, model `glm-5.3-uncensored`. Never pass the key on a
-command line.
+Write `.local/secrets/provider.json` with `base_url`, `api_key`, and `model`.
+The prototype used 7api and `glm-5.3-uncensored`; credentials stay in ignored
+files. New jobs snapshot these provider settings rather than reading another
+job's credentials.
 
-Start the Docker daemon before the stack. With Colima, keep the VM — and
-therefore every image layer and the build cache — on the external drive by
-pointing `COLIMA_HOME` there; the daemon then depends on that drive staying
-mounted:
+Build and pull once, with the Docker daemon already running:
 
 ```sh
-export COLIMA_HOME=/Volumes/Samsung/colima
-colima start --cpu 6 --memory 10 --disk 100 --vm-type vz --vz-rosetta
+make build pull
 ```
+
+## Create and operate a job
+
+Use an explicit ID when operating multiple jobs:
 
 ```sh
-make configure build pull up preflight provider-check
+make configure PROGRAM=local-lab JOB=lab-one
+make up JOB=lab-one
+make preflight JOB=lab-one
+make provider-check JOB=lab-one
+make tick JOB=lab-one
+make status JOB=lab-one
+make stop JOB=lab-one
 ```
 
-`make configure` preserves existing authorization; an expired scope needs
-operator review. `make pull` fetches only the pinned base images, since `make up`
-runs `--pull never`. `make provider-check` verifies tool-calling compatibility once.
+`preflight`, `provider-check`, `tick`, and `run` perform real work: deployment
+checks, provider calls, or authorized testing. Unit tests do not require them.
+
+Create a second independent job, including another job for the same program:
+
+```sh
+make configure PROGRAM=local-lab JOB=lab-two
+```
+
+Without `JOB`, commands use the last successfully configured job. `make configure`
+reuses that job when the program matches. `make configure NEW=1` creates a fresh
+ID. Specifying a different program without `JOB` also creates a new job; an
+existing job ID cannot be reassigned to a different program.
+
+Live jobs compile their scope from `programs/<program>/program.json` and
+`scope.md`, and require approval of that job's exact RoE bytes:
+
+```sh
+make approve JOB=my-job
+```
+
+Reconfiguring a live job invalidates its approval. Configuration refuses to run
+while that job's controller holds its lock. Stop work before changing scope.
+The original scope and enforcement limitations still apply; job separation alone
+does not establish readiness for live programs.
+
+## Controller and panel
+
+```sh
+make run JOB=lab-one
+python3 scripts/supervise.py pause --job lab-one
+python3 scripts/supervise.py resume --job lab-one
+python3 scripts/service.py install --job lab-one
+python3 scripts/service.py start --job lab-one
+make panel
+```
+
+Each controller is pinned to its job for its entire lifetime. Selecting or
+configuring another job cannot redirect it. Each background service has a
+separate label and log paths. Pause/resume requests remain queued until the
+controller's next tick; stopping a service alone does not stop its containers.
+
+The panel has separate **job** and **program** selectors. Select an existing job
+to inspect or control it. Use **New job** with a program to create an independent
+investigation. **Apply / Configure** updates only the selected job. See
+[panel instructions](docs/panel.md).
+
+## Saved files
+
+```text
+.local/
+  active-job.json                 # default selection for new commands
+  secrets/provider.json           # defaults for configuration
+  jobs/<job-id>/
+    job.json                      # job identity, program, port allocation
+    program.json                  # private program snapshot
+    secrets/                      # job-specific credentials and stack.env
+    engagement/                   # scope, RoE, findings, evidence, reports
+    supervisor/                   # state, run IDs, locks, controls, turn logs
+    opencode/                     # separate model-session storage
+    evidence/                     # preflight and provider-check results
+```
+
+Each named job also gets distinct local API/MCP ports, Docker networks, and
+PostgreSQL/Neo4j/LangGraph volumes. Inspect the allocated ports in `job.json`:
+slot 0 uses `12024`, `18765`, and `18766`; each subsequent slot adds 10.
+External port conflicts fail at startup rather than reusing another job's stack.
+Shared binaries, image builds, and read-only wordlists remain shared.
+
+Old `.local/engagement` and `.local/supervisor` installations are preserved and
+can still be read when no named job is selected. Stop an old deployment before
+creating the first named job. Old findings and sessions are never imported into
+a new job automatically.
+
+## Verification
+
+```sh
+make test
+```
+
+Tests cover distinct same-program jobs, scope and credential separation,
+completion isolation, controller handles, targeted cancellation, panel actions,
+service identities, and preflight boundaries. When the Compose CLI is installed,
+tests render both stacks locally without starting containers. Adapter tests
+still require the pinned Decepticon image and otherwise skip.
+
+Actual concurrent agent execution, crash recovery inside containers, and live
+network isolation require a separate authorized integration run. Temporal,
+stronger evidence acceptance, and version-bound human approval remain later work.
