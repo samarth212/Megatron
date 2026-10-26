@@ -5,9 +5,16 @@ import pathlib
 import time
 import urllib.request
 
+import jobs
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--job')
+    args = parser.parse_args()
+    job = jobs.selected(ROOT, args.job)
     config = json.loads((ROOT / '.local/secrets/provider.json').read_text())
     messages = [{'role': 'user', 'content': 'Call lab_ping with value ready. This is a harmless integration test.'}]
     payload = {'model': config['model'], 'messages': messages, 'max_tokens': 256,
@@ -26,7 +33,7 @@ def main():
     second = request({'model':config['model'], 'messages': messages, 'max_tokens':256})
     assert second['choices'][0]['message'].get('content'), 'Missing completion after tool result'
     result = {'test':'structured_tool_roundtrip', 'passed':True, 'requested_model':config['model'], 'returned_model':first.get('model'), 'seconds':round(time.monotonic()-start,2), 'usage':[first.get('usage'),second.get('usage')]}
-    target=ROOT/'.local/evidence/provider-check.json'; target.parent.mkdir(exist_ok=True)
+    target=job.evidence/'provider-check.json'; target.parent.mkdir(parents=True,exist_ok=True)
     target.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result))
 

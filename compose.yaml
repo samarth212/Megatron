@@ -1,4 +1,4 @@
-name: bug-bounty-local
+name: ${BB_COMPOSE_PROJECT:-bug-bounty-local}
 x-logging: &logging
   driver: json-file
   options: {max-size: '10m', max-file: '3'}
@@ -10,16 +10,16 @@ x-sandbox-base: &sandbox-base
     NEO4J_USER: neo4j
     NEO4J_PASSWORD: ${NEO4J_PASSWORD}
   volumes: &sandbox-volumes
-    - ./.local/engagement:/workspace
+    - ${BB_WORKSPACE:-./.local/engagement}:/workspace
     # Directory binds only: Colima's VM layer cannot bind single files from
     # /Volumes. plan/ must stay WRITABLE: Decepticon commits opplan.json and
     # artifact-registry.json there (read-only mount surfaced as file_not_found
     # and hard-gated the whole workflow). Authorization integrity is enforced
     # by: preflight digest check of roe.json every tick (any change kills the
     # engagement) + host-side file flags on roe.json.
-    - ./.local/engagement/plan:/workspace/plan
+    - ${BB_WORKSPACE:-./.local/engagement}/plan:/workspace/plan
     # Approval marker, read-only, directory form (Colima-safe).
-    - ./.local/engagement/.red-approved:/workspace/.red-approved:ro
+    - ${BB_WORKSPACE:-./.local/engagement}/.red-approved:/workspace/.red-approved:ro
     # Static reference data from the host (see `make wordlists`).
     - ./.local/wordlists:/opt/wordlists:ro
   cap_drop: [ALL]
@@ -54,7 +54,7 @@ services:
     logging: *logging
   litellm:
     image: bug-bounty-litellm:409ac92
-    env_file: .local/secrets/stack.env
+    env_file: ${BB_STACK_ENV:-.local/secrets/stack.env}
     environment:
       DATABASE_URL: postgresql://decepticon:${POSTGRES_PASSWORD}@postgres:5432/litellm
     volumes:
@@ -130,7 +130,7 @@ services:
   langgraph:
     image: bug-bounty-langgraph:409ac92
     command: [langgraph, dev, --host, 0.0.0.0, --port, '2024', --no-browser, --n-jobs-per-worker, '4', --allow-blocking]
-    env_file: .local/secrets/stack.env
+    env_file: ${BB_STACK_ENV:-.local/secrets/stack.env}
     environment:
       DECEPTICON_LLM__PROXY_URL: http://litellm:4000
       DECEPTICON_LLM__PROXY_API_KEY: ${LITELLM_MASTER_KEY}
@@ -142,10 +142,10 @@ services:
       DECEPTICON_OSINT_EGRESS_HOSTS: ${DECEPTICON_OSINT_EGRESS_HOSTS:-}
     volumes:
       - langgraph:/app/.langgraph_api
-      - ./.local/engagement:/workspace
-      - ./.local/engagement/plan:/workspace/plan
-      - ./.local/engagement/.red-approved:/workspace/.red-approved:ro
-    ports: ['127.0.0.1:12024:2024']
+      - ${BB_WORKSPACE:-./.local/engagement}:/workspace
+      - ${BB_WORKSPACE:-./.local/engagement}/plan:/workspace/plan
+      - ${BB_WORKSPACE:-./.local/engagement}/.red-approved:/workspace/.red-approved:ro
+    ports: ['127.0.0.1:${BB_API_PORT:-12024}:2024']
     networks: [control]
     depends_on:
       litellm: {condition: service_healthy}
@@ -170,9 +170,9 @@ services:
       BB_CREDENTIALS: ${BB_CREDENTIALS:-{}}
       DO_NOT_TRACK: '1'
     volumes:
-      - ./.local/engagement:/workspace:ro
+      - ${BB_WORKSPACE:-./.local/engagement}:/workspace:ro
       - ./supervisor:/adapter:ro
-    ports: ['127.0.0.1:18765:8765']
+    ports: ['127.0.0.1:${BB_MCP_PORT:-18765}:8765']
     networks: [control]
     depends_on:
       langgraph: {condition: service_healthy}
@@ -192,8 +192,8 @@ services:
       DO_NOT_TRACK: '1'
     volumes:
       - ./supervisor:/adapter:ro
-      - ./.local/engagement:/workspace:ro
-    ports: ['127.0.0.1:18766:8766']
+      - ${BB_WORKSPACE:-./.local/engagement}:/workspace:ro
+    ports: ['127.0.0.1:${BB_ARTIFACTS_PORT:-18766}:8766']
     networks: [control]
     healthcheck:
       test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',8766),timeout=2).close()"]

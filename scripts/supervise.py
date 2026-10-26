@@ -69,7 +69,7 @@ def ensure_stack():
             colima=shutil.which('colima')
             if colima: subprocess.run([colima,'start'],env=os.environ.copy(),stdout=log,stderr=log,timeout=600,check=True)
             else: subprocess.run([DOCKER,'desktop','start'],stdout=log,stderr=log,timeout=120,check=True)
-        subprocess.run(COMPOSE+['up','-d','--no-build','--pull','never'],cwd=ROOT,stdout=log,stderr=log,timeout=360,check=True)
+        subprocess.run(COMPOSE+['up','-d','--no-build','--pull','never'],cwd=ROOT,env=jobs.deployment_environment(JOB),stdout=log,stderr=log,timeout=360,check=True)
 
 def named(thread):
     """Engagement name from a search row; the search projection may carry no values."""

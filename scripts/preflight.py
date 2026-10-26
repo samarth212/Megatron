@@ -21,7 +21,7 @@ DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
 
 
 def docker(*args):
-    return subprocess.check_output([DOCKER, *args], text=True, cwd=ROOT)
+    return subprocess.check_output([DOCKER, *args], text=True, cwd=ROOT, env=jobs.deployment_environment(job))
 
 
 def check(job=None):
@@ -64,14 +64,20 @@ def check(job=None):
             mounts = info['Mounts']
             assert not any('docker.sock' in m['Destination'] for m in mounts)
             assert not any('API_KEY=' in v or 'MCP_TOKEN=' in v for v in info['Config']['Env'])
-            assert any(m['Destination'] == '/workspace/plan' for m in mounts), 'plan/ must be mounted'
+            expected = {'/workspace': job.workspace, '/workspace/plan': job.workspace / 'plan'}
+            for destination, source in expected.items():
+                assert any(m['Destination'] == destination and pathlib.Path(m['Source']).resolve() == source.resolve()
+                           for m in mounts), f'{destination} must mount this job workspace'
             # Authorization integrity: roe.json is digest-checked against the
             # approval marker above AND host-flagged 0444. plan/ itself must be
             # writable (opplan/artifact-registry commits) — a read-only plan
             # mount hard-gates Decepticon's workflow with file_not_found.
             assert any(m['Destination'] == '/workspace/.red-approved' and not m['RW'] for m in mounts), 'approval marker must mount read-only'
-        if service == 'langgraph':
-            assert f'{project}_labnet' not in networks
+        if service in ('langgraph', 'mcp'):
+            assert networks == {f'{project}_control'}, f'{service} on unexpected networks: {networks}'
+            mounts = info['Mounts']
+            assert any(m['Destination'] == '/workspace' and pathlib.Path(m['Source']).resolve() == job.workspace.resolve()
+                       for m in mounts), f'{service} must mount this job workspace'
     checks['container_boundaries'] = True
     source = """import json,urllib.request
 from pathlib import Path
@@ -85,7 +91,7 @@ with urllib.request.urlopen(r,timeout=20) as response: result=json.load(response
 assert result['applied'] and result['enforce'], result
 print(json.dumps(result))
 """
-    result = subprocess.run(compose + ['exec', '-T', 'langgraph', 'python', '-c', source], text=True, capture_output=True, cwd=ROOT, check=True)
+    result = subprocess.run(compose + ['exec', '-T', 'langgraph', 'python', '-c', source], text=True, capture_output=True, cwd=ROOT, env=jobs.deployment_environment(job), check=True)
     checks['firewall'] = json.loads(result.stdout.strip().splitlines()[-1])
     if mode == 'lab':
         probe = """import socket,urllib.request
@@ -95,7 +101,7 @@ assert s.connect_ex(('192.0.2.1',443)) != 0
 s.close()
 print('lab reachable; TEST-NET external route blocked')
 """
-        subprocess.run(compose + ['exec', '-T', sandbox_service, 'python3', '-c', probe], check=True, capture_output=True, text=True, cwd=ROOT)
+        subprocess.run(compose + ['exec', '-T', sandbox_service, 'python3', '-c', probe], check=True, capture_output=True, text=True, cwd=ROOT, env=jobs.deployment_environment(job))
         checks['connectivity'] = True
     else:
         # Live: the nftables policy is the boundary. Prove it blocks a known
@@ -108,7 +114,7 @@ s.close()
 assert rc != 0, 'out-of-scope host reachable: nftables policy not enforcing'
 print('out-of-scope probe blocked; nftables policy active')
 """
-        subprocess.run(compose + ['exec', '-T', sandbox_service, 'python3', '-c', probe], check=True, capture_output=True, text=True, cwd=ROOT)
+        subprocess.run(compose + ['exec', '-T', sandbox_service, 'python3', '-c', probe], check=True, capture_output=True, text=True, cwd=ROOT, env=jobs.deployment_environment(job))
         checks['scoped_egress'] = True
     checks['checked_at'] = dt.datetime.now(dt.timezone.utc).isoformat()
     path = job.evidence / 'preflight.json'

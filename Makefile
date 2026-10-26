@@ -1,8 +1,10 @@
 PYTHON ?= python3
 DOCKER ?= $(shell command -v docker || echo /usr/local/bin/docker)
-PROGRAM ?= $(shell cat .local/program 2>/dev/null || echo local-lab)
-PROFILE = $(if $(filter local-lab,$(PROGRAM)),lab,live)
-COMPOSE = $(DOCKER) compose --env-file .local/secrets/stack.env --profile $(PROFILE)
+JOB ?=
+PROGRAM ?=
+JOB_ARG = $(if $(JOB),--job $(JOB))
+PROGRAM_ARG = $(if $(PROGRAM),--program $(PROGRAM))
+COMPOSE = $(PYTHON) scripts/stack.py $(JOB_ARG)
 PIN = 409ac92c0c3ee297cc74fbe0e5fdbe259168f42e
 
 .PHONY: configure build pull up preflight provider-check approve run tick status test stop wordlists panel
@@ -11,7 +13,7 @@ wordlists:
 	@test -d .local/wordlists/nuclei-templates || git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git .local/wordlists/nuclei-templates
 	@find .local/wordlists -name .git -maxdepth 2 -type d -exec rm -rf {} + 2>/dev/null; echo "wordlists ready: seclists + nuclei-templates"
 configure:
-	$(PYTHON) scripts/configure.py --program $(PROGRAM)
+	$(PYTHON) scripts/configure.py $(PROGRAM_ARG) $(JOB_ARG) $(if $(NEW),--new-job)
 pull:
 	$(PYTHON) scripts/pull_base_images.py
 build:
@@ -23,22 +25,22 @@ build:
 up:
 	$(COMPOSE) up -d --no-build --pull never
 preflight:
-	$(PYTHON) scripts/preflight.py
+	$(PYTHON) scripts/preflight.py $(JOB_ARG)
 provider-check:
-	$(PYTHON) scripts/provider_check.py
+	$(PYTHON) scripts/provider_check.py $(JOB_ARG)
 approve:
-	$(PYTHON) scripts/approve.py --program $(PROGRAM)
+	$(PYTHON) scripts/approve.py $(PROGRAM_ARG) $(JOB_ARG)
 run:
-	$(PYTHON) scripts/supervise.py run
+	$(PYTHON) scripts/supervise.py run $(JOB_ARG)
 tick:
-	$(PYTHON) scripts/supervise.py tick
+	$(PYTHON) scripts/supervise.py tick $(JOB_ARG)
 status:
-	$(PYTHON) scripts/supervise.py status
+	$(PYTHON) scripts/supervise.py status $(JOB_ARG)
 	$(COMPOSE) ps
 test:
 	$(PYTHON) -m unittest discover -s tests -v
 stop:
-	$(PYTHON) scripts/service.py stop
+	$(PYTHON) scripts/service.py stop $(JOB_ARG)
 	$(COMPOSE) stop
 panel:
 	$(PYTHON) scripts/panel.py $(PANEL_ARGS)

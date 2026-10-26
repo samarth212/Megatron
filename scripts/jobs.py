@@ -165,3 +165,30 @@ def lock(job, name, *, blocking=True):
 def compose(job, docker='docker'):
     return [docker, 'compose', '--project-name', job.project, '--env-file', str(job.stack_env),
             '-f', str(job.root / 'compose.yaml'), '--profile', job.profile]
+
+
+def deployment_environment(job):
+    """Use the selected job's compiled values, not ambient values from another job."""
+    env = os.environ.copy()
+    for line in job.stack_env.read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        key, separator, value = line.partition('=')
+        if not separator or not re.fullmatch(r'[A-Z][A-Z0-9_]*', key):
+            raise ValueError('invalid compiled stack environment')
+        if len(value) >= 2 and value.startswith("'") and value.endswith("'"):
+            value = value[1:-1]
+        env[key] = value
+    if job.id:
+        expected = {
+            'BB_JOB_ID': job.id, 'BB_ENGAGEMENT': job.engagement,
+            'BB_WORKSPACE': str(job.workspace), 'BB_STACK_ENV': str(job.stack_env),
+            'BB_COMPOSE_PROJECT': job.project,
+            'BB_API_PORT': str(job.ports['api']), 'BB_MCP_PORT': str(job.ports['mcp']),
+            'BB_ARTIFACTS_PORT': str(job.ports['artifacts']),
+        }
+        for key, value in expected.items():
+            if env.get(key) != value:
+                raise ValueError(f'compiled {key} does not match the selected job; reconfigure it')
+    env['COMPOSE_PROFILES'] = job.profile
+    return env
