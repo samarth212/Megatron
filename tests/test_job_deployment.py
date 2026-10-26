@@ -50,6 +50,16 @@ class DeploymentIsolationTests(unittest.TestCase):
             self.assertEqual(preflight.docker('network', 'inspect', self.a.project + '_labnet'), '[]')
         inspect.assert_called_once_with([preflight.DOCKER, 'network', 'inspect', self.a.project + '_labnet'], text=True, cwd=preflight.ROOT)
 
+    def test_docker_desktop_mount_aliases_still_require_the_same_job(self):
+        alias = '/host_mnt' + str(self.a.workspace.resolve())
+        foreign = '/host_mnt' + str(self.b.workspace.resolve())
+        with patch.object(preflight.sys, 'platform', 'darwin'):
+            self.assertTrue(preflight.mount_source_matches(alias, self.a.workspace))
+            self.assertTrue(preflight.mount_source_matches(str(self.a.workspace), self.a.workspace))
+            self.assertFalse(preflight.mount_source_matches(foreign, self.a.workspace))
+        with patch.object(preflight.sys, 'platform', 'linux'):
+            self.assertFalse(preflight.mount_source_matches(alias, self.a.workspace))
+
     def test_preflight_checks_only_the_explicit_job(self):
         def docker(*args):
             if args[0] == 'network':

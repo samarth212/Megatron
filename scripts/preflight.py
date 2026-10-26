@@ -12,6 +12,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import sys
 import datetime as dt
 
 import jobs
@@ -22,6 +23,14 @@ DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
 
 def docker(*args):
     return subprocess.check_output([DOCKER, *args], text=True, cwd=ROOT)
+
+
+def mount_source_matches(source, expected):
+    """Docker Desktop may expose a host bind through its /host_mnt alias."""
+    candidates = [pathlib.Path(source)]
+    if sys.platform == 'darwin' and source.startswith('/host_mnt/'):
+        candidates.append(pathlib.Path(source.removeprefix('/host_mnt')))
+    return any(path.resolve() == expected.resolve() for path in candidates)
 
 
 def check(job=None):
@@ -66,7 +75,7 @@ def check(job=None):
             assert not any('API_KEY=' in v or 'MCP_TOKEN=' in v for v in info['Config']['Env'])
             expected = {'/workspace': job.workspace, '/workspace/plan': job.workspace / 'plan'}
             for destination, source in expected.items():
-                assert any(m['Destination'] == destination and pathlib.Path(m['Source']).resolve() == source.resolve()
+                assert any(m['Destination'] == destination and mount_source_matches(m['Source'], source)
                            for m in mounts), f'{destination} must mount this job workspace'
             # Authorization integrity: roe.json is digest-checked against the
             # approval marker above AND host-flagged 0444. plan/ itself must be
@@ -76,7 +85,7 @@ def check(job=None):
         if service in ('langgraph', 'mcp'):
             assert networks == {f'{project}_control'}, f'{service} on unexpected networks: {networks}'
             mounts = info['Mounts']
-            assert any(m['Destination'] == '/workspace' and pathlib.Path(m['Source']).resolve() == job.workspace.resolve()
+            assert any(m['Destination'] == '/workspace' and mount_source_matches(m['Source'], job.workspace)
                        for m in mounts), f'{service} must mount this job workspace'
     checks['container_boundaries'] = True
     source = """import json,urllib.request
