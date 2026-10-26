@@ -53,13 +53,17 @@ test-runtime:
 	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -e DECEPTICON_MCP_TOKEN=offline-test-only -v "$(CURDIR)/supervisor:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:409ac92-guards1 python -m unittest discover -s /tests -p test_adapters.py -v
 
 TEMPORAL_PYTHON ?= .local/temporal-venv/bin/python
-.PHONY: temporal-worker temporal-start temporal-result test-temporal
+.PHONY: temporal-worker temporal-start temporal-result temporal-status temporal-stop test-temporal
 temporal-worker:
 	$(TEMPORAL_PYTHON) scripts/temporal_jobs.py worker
 temporal-start:
 	$(TEMPORAL_PYTHON) scripts/temporal_jobs.py start $(JOB_ARG)
 temporal-result:
 	$(TEMPORAL_PYTHON) scripts/temporal_jobs.py result $(JOB_ARG)
+temporal-status:
+	$(TEMPORAL_PYTHON) scripts/temporal_jobs.py status $(JOB_ARG)
+temporal-stop:
+	$(TEMPORAL_PYTHON) scripts/temporal_jobs.py stop $(JOB_ARG)
 test-temporal:
-	$(TEMPORAL_PYTHON) -m unittest discover -s tests -p test_temporal_launcher.py -v
+	$(TEMPORAL_PYTHON) -m unittest discover -s tests -p 'test_temporal_*.py' -v
 	$(TEMPORAL_PYTHON) -m unittest discover -s tests/temporal -v

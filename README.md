@@ -3,7 +3,7 @@
 A local bug-bounty research workspace built from the previous prototype.
 Decepticon handles investigation, independent verification, and reporting.
 OpenCode and the Python controller still provide supervision. An optional
-Temporal launch workflow is implemented as the first replacement step; see
+Temporal workflow can launch and monitor a job until reports are ready for review; see
 [Temporal setup](docs/temporal.md).
 
 Each investigation now has its own job ID, scope, evidence, controller state,
@@ -14,10 +14,12 @@ Nothing submits reports automatically.
 ## Current flow
 
 ```text
-panel / CLI → job-specific controller → OpenCode → Decepticon
-                         ↑                           │
-                         └──── saved job evidence ───┘
+Temporal CLI → job workflow → Decepticon → saved reports for human review
+Legacy panel / CLI → job-specific controller → OpenCode → Decepticon
 ```
+
+The Temporal path supports status checks and stopping the saved run. Existing
+launch-only workflow histories remain compatible; new jobs use monitoring.
 
 Decepticon keeps its existing research → verification → reporting workflow.
 This change separates jobs; it does not add another verifier or change how
@@ -148,8 +150,8 @@ tests render both stacks locally without starting containers. Adapter tests
 still require the pinned Decepticon image and otherwise skip.
 
 A full concurrent investigate-to-verified-report run and live network isolation
-require separate integration checks. Full Temporal lifecycle management, stronger
-evidence acceptance, and version-bound human approval remain later work.
+require separate integration checks. Stronger evidence acceptance
+and version-bound human approval remain later work.
 
 ## Runtime guard fixes
 
