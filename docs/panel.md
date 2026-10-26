@@ -1,64 +1,57 @@
 # Control panel
 
-Run `make panel` to start the local operator console. It binds to the Tailscale
-IPv4 address when available, otherwise loopback, and prints a token link.
-Override with `make panel PANEL_ARGS="--host 127.0.0.1 --port 9000"`.
+Run `make panel`. It binds to the Tailscale IPv4 when available, otherwise
+loopback, and prints a token link. Override with
+`make panel PANEL_ARGS="--host 127.0.0.1 --port 9000"`.
 
-The token is stored in `.local/secrets/panel.token`. Anyone with access to the
-panel and token can operate jobs, including approving scope. The panel never
-returns secret-file contents to the browser.
+The token is stored in `.local/secrets/panel.token`. Anyone with that token and
+panel access can operate jobs and approve scope. Secret files are not returned
+to the browser.
 
-## Select the job first
+## Start a job
 
-The **job** dropdown selects the investigation shown and controlled by the panel.
-Its scope, findings, turn logs, controller state, service status, and containers
-all come from that one job. Selecting another job does not redirect a running
-controller.
+1. Start the local Temporal service; see [setup](temporal.md).
+2. Run `make temporal-worker`, or use **Install worker** and **Start worker**
+   for the shared macOS LaunchAgent.
+3. Select a job, or select a program and choose **New job**.
+4. Configure its scope and choose **Stack up**. Inspect and approve live scope.
+5. Choose **Preflight**, then **Start job**.
 
-The **program** dropdown is used when configuring or creating a job:
+Start submits through Temporal and returns immediately. A second job can run
+concurrently. Selecting another job changes the view, not any running workflow.
+Once submitted, a job's configuration cannot be regenerated; create a new job.
+Repeated starts reuse the same workflow identity, including after it finishes.
+There is no pause/resume or automatic continuation action.
 
-- **New job:** create a fresh investigation for the chosen program, with new
-  state, scope files, credentials, and Docker project. This also works for a
-  second investigation of the same program.
-- **Apply / Configure:** regenerate the selected job's configuration. A live
-  job loses its previous approval. A job cannot change programs; use New job.
-- Before the first job exists, Apply / Configure creates the default local lab.
+The panel uses the same `make run/status/stop` path as the CLI. A real worker can
+make model calls and perform authorized target testing. **Provider check** also
+makes a real model call.
 
-A newly configured job becomes the default selection for commands without `JOB`.
-For terminal commands, specify `JOB=<job-id>` whenever more than one job exists.
+## Stop and inspect
 
-## Operating a job
+**Stop job** signals only the selected workflow and remains available during
+another panel administrative action. Read the resulting phase and stop-confirmation
+reason. **Stack stop** separately stops only that job's containers, preserving
+volumes and evidence.
 
-1. Configure the job.
-2. Start its stack with **Stack up** (images must already be built/pulled).
-3. For a live program, inspect the scope and use **Approve RoE**.
-4. Run **Preflight** to check authorization, job-specific mounts and networks,
-   firewall application, and connectivity. This is an active deployment check.
-5. Optionally run **Provider check**, which calls the job's configured model.
-6. Use **Tick once** for a bounded supervisor turn, or install/start that job's
-   background service for continued operation.
+The worker serves all jobs. Its service indicator reports launchd state; a worker
+running in a terminal may be available even when launchd says not loaded. Stopping
+the shared worker stops polling all jobs and does not interrupt Decepticon runs;
+use each job's stop action first when shutdown is intended.
 
-**Pause / Resume** writes a request for the selected controller's next tick.
-**Stop service** unloads only that job's launchd service; containers keep running.
-**Stack stop** stops that job's service and containers, preserving saved evidence.
-The panel runs one administrative action at a time, while already-running job
-controllers are independent.
+The panel displays Temporal phase, workflow/thread/run IDs, reasons, report paths,
+Decepticon activity, container health, scope approval, and evidence counts. It
+reports a connection error when Temporal is unavailable rather than showing stale
+controller files as live status.
 
-## What the panel displays
-
-- Controller phase, retries, thread ID, and recent summary.
-- Decepticon activity from the selected job's local API.
-- Container state for the selected job's Compose project.
-- Scope and exact-byte approval status.
-- Findings/report counts and recent supervisor turn.
-- Output from the last panel action, labelled with its job.
-
-The existing completion rule still uses report files and verification labels.
-This panel does not independently establish that a vulnerability is real and
-never submits a report. Inspect evidence and review reports manually.
+`ready_for_review` is based on saved files and verified-status markers. Inspect
+the evidence before approving a report. The panel never submits findings.
 
 ## Existing installations
 
-Old single-job data is read in place until a named job is selected. Nothing is
-moved or deleted. Stop the old deployment before creating a named job; new jobs
-use separate Docker projects and never inherit old findings or sessions.
+OpenCode controller scripts, prompts, generated configuration code, and the outer
+MCP/artifact services have been removed. The fixed-scope SDK adapter now runs in
+the existing LangGraph container. Existing ignored credentials, transcripts,
+findings, and approval files are preserved. Old supervisor LaunchAgents must be
+unloaded before migration. New worker installs use the separate label
+`local.megatron.worker`.

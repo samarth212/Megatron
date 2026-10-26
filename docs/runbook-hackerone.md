@@ -72,39 +72,37 @@ What `preflight` proves before a single request goes out:
 - nftables policy **loaded and blocking** — it probes a known out-of-scope
   host and asserts the connection is refused
 
-Only after all of that does the controller admit turns.
+Only after these checks does the launch activity start Decepticon.
 
 ## 4. Run it
 
-```sh
-make run        # persistent controller (foreground)
-# or:
-make tick       # one bounded supervisory turn
-```
-
-Per turn: preflight re-checks → OpenCode supervises → Decepticon
-investigates through the scoped path → rate limits enforced in middleware +
-nftables → findings need independent reproduction (positive + negative
-controls) → draft report lands in `.local/jobs/<job-id>/engagement/report/`.
+Start the local Temporal service and shared worker as described in
+[Temporal setup](temporal.md), then:
 
 ```sh
-make status     # phase, snapshot, verified findings
+make run JOB=my-job       # submit once and return
+make status JOB=my-job    # workflow phase and handles
+make result JOB=my-job    # wait for outcome and report paths
 ```
 
-## 5. What you get and what you do with it
+Temporal monitors the saved Decepticon run. Decepticon retains its investigation,
+independent reproduction, and draft reporting logic. Run or monitoring failures
+require attention; Temporal does not send model-generated continuation messages.
 
-The controller stops itself at `report_review` — one verified finding +
-draft report, or a blocker/coverage conclusion. **Nothing is ever submitted
-automatically.** You read the draft in `.local/jobs/<job-id>/engagement/report/`, verify
-the evidence chain yourself (raw requests, timestamps, controls), and
-submit through HackerOne's UI manually if it holds up.
+## 5. Review the result
+
+`ready_for_review` means the run succeeded and its saved report and verified-status
+markers exist. Inspect raw requests, timestamps, controls, and reproduction limits
+before deciding whether the finding is real. Reports stay under the selected
+job's `engagement/report/`. Nothing submits automatically.
+
+Use `make stop JOB=my-job` and inspect `make result JOB=my-job` for stop confirmation.
+`make stack-stop JOB=my-job` separately stops that job's containers.
 
 ## Reminders that keep this safe
 
-- **First live program should be a wide, automation-tolerant VDP** — DoD
-  public scope is ideal proving ground; a rate mistake there costs nothing
-- If you edit `program.json` mid-run: `make configure && make approve &&
-  make preflight` again — the old approval is dead the moment roe changes
+- Create a new job to change scope after submission. Do not edit an active job
+  or delete its Temporal records to force a restart.
 - To switch back to the lab: `make configure PROGRAM=local-lab && make up
   && make preflight`
 - HackerOne policies also usually exclude social engineering, physical

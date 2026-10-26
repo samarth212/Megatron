@@ -2,7 +2,8 @@
 
 The new path is `CLI → Temporal workflow → Decepticon → saved reports for review`.
 It reuses the existing fixed-scope adapter and requires an explicit job ID.
-OpenCode remains available through the existing commands while migration continues.
+Temporal is the default path for both the panel and job commands. The OpenCode
+controller has been removed.
 
 New submissions use `RunEngagement`: launch once, retain the thread/run IDs, and
 poll that same run until it ends. The older `LaunchEngagement` workflow is still
@@ -39,9 +40,8 @@ daemon. It connects only to `127.0.0.1:7233`, using the default namespace and
 ## Operate a job
 
 Use a newly configured, approved job with a running stack. Stop any existing
-controller process for that job first. The launcher checks the existing controller
-lock and preflight; it does not start Docker. Do not run both controllers for the
-same job.
+legacy controller process for that job first. The launcher checks the job
+lock and preflight; it does not start Docker. Submitted jobs cannot be reconfigured.
 
 Submitting a job performs real work: the worker can start model calls and target
 testing. Verification during implementation used only fake activities and no
@@ -50,20 +50,20 @@ provider calls.
 ```sh
 make configure PROGRAM=local-lab JOB=temporal-lab-one
 make up JOB=temporal-lab-one
-make temporal-start JOB=temporal-lab-one
-make temporal-status JOB=temporal-lab-one
-make temporal-result JOB=temporal-lab-one
+make run JOB=temporal-lab-one
+make status JOB=temporal-lab-one
+make result JOB=temporal-lab-one
 ```
 
-`start` returns a workflow ID immediately. Duplicate submissions return the
+`run` returns a workflow ID immediately. Duplicate submissions return the
 existing identity instead of creating another workflow. `result` waits until the
 monitored run ends. `status` reports the phase and saved thread/run IDs.
 
 To stop that job's saved run:
 
 ```sh
-make temporal-stop JOB=temporal-lab-one
-make temporal-result JOB=temporal-lab-one
+make stop JOB=temporal-lab-one
+make result JOB=temporal-lab-one
 ```
 
 `stop` requests a workflow signal; it is not confirmation that the run stopped.
@@ -120,3 +120,14 @@ history replay, no relaunch on recovery, independent stopping, failed/stalled/ti
 out runs, missing reports, unconfirmed stopping, CLI identity, scope changes, and
 foreign handles/report paths. These checks do not demonstrate an agent-driven
 investigation or real vulnerability reproduction.
+
+The launch/read/stop bridge executes inside LangGraph with `adapter/` mounted
+read-only; no outer MCP servers or artifact-serving ports are needed. The panel
+uses the CLI for state and stop commands. One worker serves every job. Optional
+macOS service commands are `python3 scripts/service.py install|start|stop|status`;
+stopping that worker does not stop running Decepticon engagements.
+
+`MEGATRON_TEMPORAL_ADDRESS` can select another localhost port. Remote hosts are
+rejected by this local deployment. Submission is recorded before the workflow RPC
+so a queued job's configuration is also frozen. An uncertain submission can be
+retried with the same job ID; it must not be reset by deleting private records.

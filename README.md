@@ -1,191 +1,125 @@
 # Megatron
 
-A local bug-bounty research workspace built from the previous prototype.
-Decepticon handles investigation, independent verification, and reporting.
-OpenCode and the Python controller still provide supervision. An optional
-Temporal workflow can launch and monitor a job until reports are ready for review; see
-[Temporal setup](docs/temporal.md).
-
-Each investigation now has its own job ID, scope, evidence, controller state,
-model configuration, and Docker project. The authorized local fixture is described
-in [lab/scope.md](lab/scope.md). Live assets require separate operator authorization.
-Nothing submits reports automatically.
-
-## Current flow
+A local bug-bounty research workspace. Temporal owns job execution and recovery;
+Decepticon handles investigation, independent verification, and draft reporting.
 
 ```text
-Temporal CLI → job workflow → Decepticon → saved reports for human review
-Legacy panel / CLI → job-specific controller → OpenCode → Decepticon
+panel / CLI → Temporal workflow → Decepticon → saved reports for human review
 ```
 
-The Temporal path supports status checks and stopping the saved run. Existing
-launch-only workflow histories remain compatible; new jobs use monitoring.
-
-Decepticon keeps its existing research → verification → reporting workflow.
-This change separates jobs; it does not add another verifier or change how
-vulnerabilities are assessed.
+OpenCode is no longer required. Nothing submits reports automatically.
 
 ## Setup
 
-Requires macOS, Python 3, Node/npm, and Docker Compose. Pins: OpenCode `1.19.3`,
-Decepticon `409ac92c0c3ee297cc74fbe0e5fdbe259168f42e`.
+Requires Python 3.10+, Docker Compose, and the [Temporal CLI](https://docs.temporal.io/cli).
+The optional background worker service uses macOS launchd. Pins: Temporal Python
+SDK `1.34.0` and Decepticon `409ac92c0c3ee297cc74fbe0e5fdbe259168f42e`.
 
 ```sh
-mkdir -p .local/upstream .local/opencode .local/secrets
+mkdir -p .local/upstream .local/secrets
 chmod 700 .local/secrets
 git clone https://github.com/BitterSecurity/Decepticon.git .local/upstream/decepticon
 git -C .local/upstream/decepticon checkout --detach 409ac92c0c3ee297cc74fbe0e5fdbe259168f42e
-npm install --prefix .local/opencode --save-exact opencode-ai@1.19.3
+python3 -m venv .local/temporal-venv
+.local/temporal-venv/bin/python -m pip install -r requirements-temporal.txt
 ```
 
 Write `.local/secrets/provider.json` with `base_url`, `api_key`, and `model`.
-The prototype used 7api and `glm-5.3-uncensored`; credentials stay in ignored
-files. New jobs snapshot these provider settings rather than reading another
-job's credentials.
-
-Build and pull once, with the Docker daemon already running:
+Keep credentials local. New jobs snapshot these settings separately.
+With Docker running, build and pull the pinned images once:
 
 ```sh
 make build pull
 ```
 
-## Create and operate a job
+Start Temporal with persistent local history in one terminal:
 
-Use an explicit ID when operating multiple jobs:
+```sh
+temporal server start-dev --ip 127.0.0.1 --headless --db-filename .local/temporal.db
+```
+
+Start the shared worker in another:
+
+```sh
+make temporal-worker
+```
+
+Then use `make panel`, or operate an explicit job from the CLI:
 
 ```sh
 make configure PROGRAM=local-lab JOB=lab-one
 make up JOB=lab-one
 make preflight JOB=lab-one
-make provider-check JOB=lab-one
-make tick JOB=lab-one
-make status JOB=lab-one
-make stop JOB=lab-one
-```
-
-`preflight`, `provider-check`, `tick`, and `run` perform real work: deployment
-checks, provider calls, or authorized testing. Unit tests do not require them.
-
-Create a second independent job, including another job for the same program:
-
-```sh
-make configure PROGRAM=local-lab JOB=lab-two
-```
-
-Without `JOB`, commands use the last successfully configured job. `make configure`
-reuses that job when the program matches. `make configure NEW=1` creates a fresh
-ID. Specifying a different program without `JOB` also creates a new job; an
-existing job ID cannot be reassigned to a different program.
-
-Live jobs compile their scope from `programs/<program>/program.json` and
-`scope.md`, and require approval of that job's exact RoE bytes:
-
-```sh
-make approve JOB=my-job
-```
-
-Reconfiguring a live job invalidates its approval. Configuration refuses to run
-while that job's controller holds its lock. Stop work before changing scope.
-The original scope and enforcement limitations still apply; job separation alone
-does not establish readiness for live programs.
-
-## Controller and panel
-
-```sh
 make run JOB=lab-one
-python3 scripts/supervise.py pause --job lab-one
-python3 scripts/supervise.py resume --job lab-one
-python3 scripts/service.py install --job lab-one
-python3 scripts/service.py start --job lab-one
-make panel
+make status JOB=lab-one
+make result JOB=lab-one
 ```
 
-Each controller is pinned to its job for its entire lifetime. Selecting or
-configuring another job cannot redirect it. Each background service has a
-separate label and log paths. Pause/resume requests remain queued until the
-controller's next tick; stopping a service alone does not stop its containers.
+`run` submits a job and returns immediately. `result` waits for its outcome and
+saved report paths. Starting an existing job again returns its existing workflow;
+it does not create a second investigation. The local fixture's authorization is
+in [lab/scope.md](lab/scope.md). Live programs need recorded authorization and
+`make approve JOB=<id>` before launch. `provider-check` makes a real model call.
 
-The panel has separate **job** and **program** selectors. Select an existing job
-to inspect or control it. Use **New job** with a program to create an independent
-investigation. **Apply / Configure** updates only the selected job. See
-[panel instructions](docs/panel.md).
+## Stop and review
 
-## Saved files
-
-```text
-.local/
-  active-job.json                 # default selection for new commands
-  secrets/provider.json           # defaults for configuration
-  jobs/<job-id>/
-    job.json                      # job identity, program, port allocation
-    program.json                  # private program snapshot
-    secrets/                      # job-specific credentials and stack.env
-    engagement/                   # scope, RoE, findings, evidence, reports
-    supervisor/                   # state, run IDs, locks, controls, turn logs
-    opencode/                     # separate model-session storage
-    evidence/                     # preflight and provider-check results
+```sh
+make stop JOB=lab-one          # request interruption of this job's saved run
+make result JOB=lab-one        # check stop_confirmed and outcome
+make stack-stop JOB=lab-one    # separately stop this job's containers
 ```
 
-Each named job also gets distinct local API/MCP ports, Docker networks, and
-PostgreSQL/Neo4j/LangGraph volumes. Inspect the allocated ports in `job.json`:
-slot 0 uses `12024`, `18765`, and `18766`; each subsequent slot adds 10.
-External port conflicts fail at startup rather than reusing another job's stack.
-Shared binaries, image builds, and read-only wordlists remain shared.
+Stop requests do not stop the shared worker or other jobs. Worker restart resumes
+monitoring the saved thread/run IDs without relaunching or sending continuation
+messages. Failed runs or missing reports require attention; they are not silently
+resumed. A submitted job's configuration is frozen; create a new job to change
+scope, credentials, or restart an investigation. Reconfiguring an unsubmitted live
+job invalidates its approval.
 
-Old `.local/engagement` and `.local/supervisor` installations are preserved and
-can still be read when no named job is selected. Stop an old deployment before
-creating the first named job. Old findings and sessions are never imported into
-a new job automatically.
+`ready_for_review` uses saved report files and verified-status markers. Review the
+underlying evidence yourself; these checks do not establish vulnerability truth.
+Full agent-driven completion remains untested under the current offline-only
+preference. See [Temporal details](docs/temporal.md) and [panel controls](docs/panel.md).
 
-## Verification
+## Job isolation
+
+Each `.local/jobs/<id>/` contains its identity, private program/provider snapshots,
+workspace, evidence, and Temporal submission/launch records. The existing
+`supervisor/` directory name is retained for these private records and locks.
+Each job has its own Docker project, networks, volumes, and loopback API port:
+`12024 + slot * 10`. The worker and built images are shared.
+
+The launch adapter mounts read-only inside LangGraph. Outer MCP/artifact services
+and their published ports have been removed. `make up` removes obsolete services
+within that job's Compose project. Existing ignored sessions, credentials, and
+reports are preserved; new jobs do not inherit them. Legacy single-job data can
+be inspected in place, but Temporal requires a named job. Unload any old supervisor
+LaunchAgent before migrating; the current worker service is `local.megatron.worker`.
+
+## Offline verification
 
 ```sh
 make test
+make test-temporal
+make test-runtime
 ```
 
-Tests cover distinct same-program jobs, scope and credential separation,
-completion isolation, controller handles, targeted cancellation, panel actions,
-service identities, and preflight boundaries. When the Compose CLI is installed,
-tests render both stacks locally without starting containers. Adapter tests
-still require the pinned Decepticon image and otherwise skip.
+Tests cover two concurrent jobs, worker recovery, targeted stopping, report
+routing, scope checks, and the actual panel HTTP → make → CLI → local Temporal
+path. Agent responses are scripted. Runtime containers use disabled networking;
+no tests make provider calls. The Temporal suite may download its public local
+service binary on first use.
 
-A full concurrent investigate-to-verified-report run and live network isolation
-require separate integration checks. Stronger evidence acceptance
-and version-bound human approval remain later work.
+## Runtime guards
 
-## Runtime guard fixes
+The tracked runtime layer checks exact upstream source hashes before applying
+patches. It shares tool-call concurrency limits across agents and worker processes
+within a job. When a USD budget is enabled, accounting outages or invalid data
+block the next model call. Caps remain opt-in through the private environment's
+`DECEPTICON_BUDGET__ENGAGEMENT_USD` and `DECEPTICON_BUDGET__PER_AGENT_USD` settings.
 
-Megatron builds `megatron-langgraph:409ac92-guards1` on top of the pinned
-Decepticon image. The tracked patches in `deployment/runtime/` check the exact
-upstream source hashes and refuse to apply to unexpected versions. The upstream
-checkout is unchanged. `make build` includes this image; Compose uses it for
-LangGraph. Existing containers need recreation to use the new image.
-
-- Tool calls share the configured concurrency limit across agents, sync/async
-  handlers, and worker processes within a job. Slots live on that job's private
-  checkpoint volume. Process death, exceptions, and cancellation release slots.
-- When a USD budget is enabled, accounting is checked before every model call.
-  Outages, failed HTTP requests, malformed data, and invalid spending values
-  block the call instead of allowing unaccounted spending. Budget caps remain
-  opt-in through `DECEPTICON_BUDGET__ENGAGEMENT_USD` and
-  `DECEPTICON_BUDGET__PER_AGENT_USD` in the private job environment.
-
-Run `make test-runtime` for offline runtime and adapter tests. It builds only the
-small runtime layer, disables container networking, and mounts no credentials.
-The runtime tests cover shared limits, mixed sync/async work, separate processes,
-process death, cancelled waiters, handler errors, accounting outages, stale-cache
-avoidance, and malformed accounting responses.
-
-These controls count tool calls, not every connection a command opens internally.
-Spend checks use recorded charges, not reservations: concurrent requests and
-provider accounting delays can still overshoot a cap. A valid pricing setup is
-required; a zero-priced route cannot measure actual charges. Crash recovery does
-not guarantee exactly-once effects on a target, and a full concurrent
-investigate-to-verified-report run remains a separate integration check.
-
-The offline flow tests run two worker processes through the real workspace
-verification tool, evidence contract, report quality checker, and supervisor
-completion check. Sandbox outputs and reports are explicitly scripted fixtures.
-They test wiring and job separation; they do not demonstrate a vulnerability,
-independent agent reasoning, report generation by an agent, or full model-driven
-completion. No model provider calls or credentials are needed.
+These controls count tool calls, not every connection created inside a command.
+Recorded spending is not a reservation: concurrent calls and delayed billing can
+overshoot a cap, and valid model pricing is required. Stopping confirms the saved
+LangGraph run's terminal state; background shell processes may still require
+cleanup. Crash recovery does not guarantee exactly-once target effects.
