@@ -12,7 +12,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import programs
+import jobs
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -30,18 +30,28 @@ def approve(path, roe_path=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--program', required=True)
+    parser.add_argument('--program', help='must match the selected job')
+    parser.add_argument('--job')
     args = parser.parse_args()
-    if args.program == 'local-lab':
+    job = jobs.selected(ROOT, args.job)
+    if args.program and args.program != job.program:
+        raise ValueError('approval program does not match the selected job')
+    if job.profile == 'lab':
         print('local-lab is auto-approved (synthetic fixture); nothing to do.')
         return
-    programs.load(ROOT, args.program)  # fail closed on invalid admission
-    engagement = ROOT / '.local/engagement'
+    # Validate the saved program, not another program's current source files.
+    import programs
+    import json
+    program = json.loads((job.directory / 'program.json').read_text()) if job.id else programs.load(ROOT, job.program)
+    programs.validate(program, job.workspace)
+    engagement = job.workspace
     roe = engagement / 'plan/roe.json'
     if not roe.is_file():
         raise SystemExit('roe.json missing; run "make configure" first.')
+    if json.loads(roe.read_text()).get('engagement_name') != job.engagement:
+        raise ValueError('RoE does not belong to the selected job')
     approve(engagement / '.red-approved', roe)
-    print(f'Approved roe.json for {args.program}. Run "make up" then "make preflight".')
+    print(f'Approved roe.json for {job.engagement}. Run "make up" then "make preflight".')
 
 
 if __name__ == '__main__':
