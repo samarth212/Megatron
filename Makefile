@@ -49,5 +49,5 @@ panel:
 # No target access, model requests, or provider configuration required.
 test-runtime:
 	$(DOCKER) build --network none -t megatron-langgraph:409ac92-guards1 -f deployment/runtime.Dockerfile deployment
-	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" megatron-langgraph:409ac92-guards1 python -m unittest discover -s /tests -v
+	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" -v "$(CURDIR)/scripts:/repo/scripts:ro" megatron-langgraph:409ac92-guards1 python -m unittest discover -s /tests -v
 	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -e DECEPTICON_MCP_TOKEN=offline-test-only -v "$(CURDIR)/supervisor:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:409ac92-guards1 python -m unittest discover -s /tests -p test_adapters.py -v

@@ -179,3 +179,10 @@ provider accounting delays can still overshoot a cap. A valid pricing setup is
 required; a zero-priced route cannot measure actual charges. Crash recovery does
 not guarantee exactly-once effects on a target, and a full concurrent
 investigate-to-verified-report run remains a separate integration check.
+
+The offline flow tests run two worker processes through the real workspace
+verification tool, evidence contract, report quality checker, and supervisor
+completion check. Sandbox outputs and reports are explicitly scripted fixtures.
+They test wiring and job separation; they do not demonstrate a vulnerability,
+independent agent reasoning, report generation by an agent, or full model-driven
+completion. No model provider calls or credentials are needed.
