@@ -2,8 +2,9 @@
 
 A local bug-bounty research workspace built from the previous prototype.
 Decepticon handles investigation, independent verification, and reporting.
-OpenCode and the Python controller still provide supervision; Temporal is not
-implemented yet.
+OpenCode and the Python controller still provide supervision. An optional
+Temporal launch workflow is implemented as the first replacement step; see
+[Temporal setup](docs/temporal.md).
 
 Each investigation now has its own job ID, scope, evidence, controller state,
 model configuration, and Docker project. The authorized local fixture is described
@@ -147,8 +148,8 @@ tests render both stacks locally without starting containers. Adapter tests
 still require the pinned Decepticon image and otherwise skip.
 
 A full concurrent investigate-to-verified-report run and live network isolation
-require separate integration checks. Temporal, stronger evidence acceptance,
-and version-bound human approval remain later work.
+require separate integration checks. Full Temporal lifecycle management, stronger
+evidence acceptance, and version-bound human approval remain later work.
 
 ## Runtime guard fixes
 
