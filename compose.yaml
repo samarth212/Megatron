@@ -1,0 +1,212 @@
+name: bug-bounty-local
+x-logging: &logging
+  driver: json-file
+  options: {max-size: '10m', max-file: '3'}
+x-sandbox-base: &sandbox-base
+  image: bug-bounty-sandbox-local:409ac92
+  environment: &sandbox-env
+    SANDBOX_DAEMON: '1'
+    NEO4J_URI: bolt://neo4j:7687
+    NEO4J_USER: neo4j
+    NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+  volumes: &sandbox-volumes
+    - ./.local/engagement:/workspace
+    # Directory binds only: Colima's VM layer cannot bind single files from
+    # /Volumes. plan/ must stay WRITABLE: Decepticon commits opplan.json and
+    # artifact-registry.json there (read-only mount surfaced as file_not_found
+    # and hard-gated the whole workflow). Authorization integrity is enforced
+    # by: preflight digest check of roe.json every tick (any change kills the
+    # engagement) + host-side file flags on roe.json.
+    - ./.local/engagement/plan:/workspace/plan
+    # Approval marker, read-only, directory form (Colima-safe).
+    - ./.local/engagement/.red-approved:/workspace/.red-approved:ro
+    # Static reference data from the host (see `make wordlists`).
+    - ./.local/wordlists:/opt/wordlists:ro
+  cap_drop: [ALL]
+  cap_add: [NET_RAW, NET_ADMIN, NET_BIND_SERVICE, SYS_PTRACE, SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER, KILL]
+  security_opt: [no-new-privileges:true]
+  init: true
+  pids_limit: 1024
+  mem_limit: 2g
+  depends_on:
+    neo4j: {condition: service_healthy}
+  healthcheck: &sandbox-health
+    test: [CMD, curl, -fsS, http://localhost:9999/healthz]
+    interval: 5s
+    retries: 20
+  restart: unless-stopped
+  logging: *logging
+services:
+  postgres:
+    image: postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: decepticon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run configure}
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [control]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U decepticon -d litellm']
+      interval: 5s
+      retries: 20
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+  litellm:
+    image: bug-bounty-litellm:409ac92
+    env_file: .local/secrets/stack.env
+    environment:
+      DATABASE_URL: postgresql://decepticon:${POSTGRES_PASSWORD}@postgres:5432/litellm
+    volumes:
+      # Static pinned upstream config, copied into the repo at setup time:
+      # .local/upstream never syncs reliably through the VM's virtiofs layer.
+      - ./deployment/litellm-config:/app/host-config:ro
+    entrypoint: [python, /app/litellm_startup.py]
+    command: [--config, /app/host-config/litellm.yaml, --port, '4000']
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [control]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/readiness')"]
+      interval: 5s
+      timeout: 3s
+      start_period: 300s
+      retries: 12
+    restart: unless-stopped
+    logging: *logging
+  neo4j:
+    image: neo4j@sha256:ff32db30b2baff97971e441b46bfd9c832c1b62c970398ef579244c06b21d357
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_initial__size: 64m
+      NEO4J_server_memory_heap_max__size: 256m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_allowlist: 'apoc.coll.*,apoc.text.*,apoc.path.*,apoc.create.*,apoc.merge.*,apoc.refactor.*,apoc.periodic.iterate,apoc.lock.*,apoc.case,apoc.do.case,apoc.do.when,apoc.when,apoc.help,apoc.version,apoc.diff.*,apoc.label.*,apoc.node.*,apoc.nodes.*,apoc.rel.*,apoc.util.*'
+    volumes: [neo4j:/data]
+    networks: [control, labnet]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider http://localhost:7474 || exit 1']
+      interval: 5s
+      start_period: 90s
+      retries: 20
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+  sandbox:
+    <<: *sandbox-base
+    profiles: [lab]
+    networks: [labnet]
+  sandbox-live:
+    <<: *sandbox-base
+    profiles: [live]
+    networks:
+      labnet:
+        aliases: [sandbox]
+      targetnet: {}
+  sandbox-relay:
+    image: nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    # Directory mount: Colima's VM mount layer cannot bind single files from
+    # /Volumes; the directory bind works everywhere nginx reads the conf.
+    volumes: [./deployment:/etc/nginx/host-conf:ro]
+    command: [nginx, -c, /etc/nginx/host-conf/sandbox-relay.conf, -g, daemon off;]
+    networks: [control, labnet]
+    # No depends_on: in live mode the `sandbox` DNS name is an alias on
+    # sandbox-live (targetnet profile); restart-tolerates early DNS misses.
+    mem_limit: 64m
+    restart: unless-stopped
+    logging: *logging
+  lab:
+    image: python@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f
+    command: [python, /fixture/lab/app.py]
+    volumes: [./lab:/fixture/lab:ro]
+    networks: [labnet]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+  langgraph:
+    image: bug-bounty-langgraph:409ac92
+    command: [langgraph, dev, --host, 0.0.0.0, --port, '2024', --no-browser, --n-jobs-per-worker, '4', --allow-blocking]
+    env_file: .local/secrets/stack.env
+    environment:
+      DECEPTICON_LLM__PROXY_URL: http://litellm:4000
+      DECEPTICON_LLM__PROXY_API_KEY: ${LITELLM_MASTER_KEY}
+      SANDBOX_URL: http://sandbox-relay:9999
+      DECEPTICON_NEO4J_URI: bolt://neo4j:7687
+      DECEPTICON_NEO4J_USER: neo4j
+      DECEPTICON_NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+      DECEPTICON_USE_SKILLOGY: '0'
+      DECEPTICON_OSINT_EGRESS_HOSTS: ${DECEPTICON_OSINT_EGRESS_HOSTS:-}
+    volumes:
+      - langgraph:/app/.langgraph_api
+      - ./.local/engagement:/workspace
+      - ./.local/engagement/plan:/workspace/plan
+      - ./.local/engagement/.red-approved:/workspace/.red-approved:ro
+    ports: ['127.0.0.1:12024:2024']
+    networks: [control]
+    depends_on:
+      litellm: {condition: service_healthy}
+      sandbox-relay: {condition: service_started}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:2024/ok')"]
+      interval: 5s
+      start_period: 180s
+      retries: 20
+    mem_limit: 2g
+    restart: unless-stopped
+    logging: *logging
+  mcp:
+    image: bug-bounty-langgraph:409ac92
+    command: [python, /adapter/control.py]
+    environment:
+      DECEPTICON_API_URL: http://langgraph:2024
+      DECEPTICON_MCP_TOKEN: ${DECEPTICON_MCP_TOKEN}
+      DECEPTICON_ENGAGEMENT: ${BB_ENGAGEMENT:?run configure}
+      DECEPTICON_ENGAGEMENT_WORKSPACE: /workspace
+      BB_TARGETS: ${BB_TARGETS:-["http://lab"]}
+      BB_CREDENTIALS: ${BB_CREDENTIALS:-{}}
+      DO_NOT_TRACK: '1'
+    volumes:
+      - ./.local/engagement:/workspace:ro
+      - ./supervisor:/adapter:ro
+    ports: ['127.0.0.1:18765:8765']
+    networks: [control]
+    depends_on:
+      langgraph: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',8765),timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+  artifacts:
+    image: bug-bounty-langgraph:409ac92
+    command: [python, /adapter/artifacts.py]
+    environment:
+      DECEPTICON_MCP_TOKEN: ${DECEPTICON_MCP_TOKEN}
+      ARTIFACT_ROOT: /workspace
+      DO_NOT_TRACK: '1'
+    volumes:
+      - ./supervisor:/adapter:ro
+      - ./.local/engagement:/workspace:ro
+    ports: ['127.0.0.1:18766:8766']
+    networks: [control]
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',8766),timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+networks:
+  control: {}
+  labnet: {internal: true}
+  targetnet: {}
+volumes:
+  postgres: {}
+  neo4j: {}
+  langgraph: {}

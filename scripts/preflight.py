@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Fail closed before giving the supervisor access to an engagement.
+
+Two deployment profiles:
+  lab  — sandbox on internal-only labnet; external route must be absent.
+  live — sandbox additionally on targetnet (NAT egress); the RoE-compiled
+         nftables policy in the sandbox is the scoped boundary and preflight
+         verifies it is loaded and actually blocking an out-of-scope probe.
+"""
+import hashlib
+import json
+import pathlib
+import shutil
+import subprocess
+import datetime as dt
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
+PROFILE_FILE = ROOT / '.local/program'
+COMPOSE = [DOCKER, 'compose', '--env-file', str(ROOT / '.local/secrets/stack.env'), '-f', str(ROOT / 'compose.yaml')]
+
+
+def docker(*args):
+    return subprocess.check_output([DOCKER, *args], text=True, cwd=ROOT)
+
+
+def profile():
+    if not PROFILE_FILE.is_file():
+        return 'local-lab', 'lab'
+    name = PROFILE_FILE.read_text().strip()
+    return name, 'lab' if name == 'local-lab' else 'live'
+
+
+def check():
+    name, mode = profile()
+    engagement = ROOT / '.local/engagement'
+    if not (engagement / 'scope.md').is_file():
+        raise RuntimeError('Missing scope.md')
+    roe = (engagement / 'plan/roe.json').read_bytes()
+    # .red-approved is a read-only directory containing the digest marker.
+    marker_dir = engagement / '.red-approved'
+    if marker_dir.is_dir():
+        marker = (marker_dir / 'approved').read_text().strip()
+    else:
+        marker = marker_dir.read_text().strip()
+    assert marker == 'roe:' + hashlib.sha256(roe).hexdigest(), 'Authorization changed; approve the new roe.json'
+    rules = json.loads(roe)
+    assert rules['engagement_name'] == name, f"roe engagement {rules['engagement_name']} != configured program {name}"
+    enforcement = rules['machine_enforcement']
+    assert enforcement['mode'] == 'enforce'
+    assert enforcement['in_scope'], 'live program needs at least one in-scope target'
+    assert dt.datetime.now(dt.timezone.utc).date() <= dt.date.fromisoformat(rules['end_date']), 'Authorization expired'
+    sandbox_service = 'sandbox' if mode == 'lab' else 'sandbox-live'
+    net = json.loads(docker('network', 'inspect', 'bug-bounty-local_labnet'))[0]
+    assert net['Internal'], 'Lab network has external routing'
+    checks = {'authorization_digest': True, 'internal_network': True, 'program': name, 'profile': mode}
+    for service in [sandbox_service, 'langgraph', 'mcp']:
+        info = json.loads(docker('inspect', f'bug-bounty-local-{service}-1'))[0]
+        if not info['State']['Running']:
+            raise RuntimeError(f'{service} not running')
+        networks = set(info['NetworkSettings']['Networks'])
+        if service == sandbox_service:
+            if mode == 'lab':
+                assert networks == {'bug-bounty-local_labnet'}, f'lab sandbox on unexpected networks: {networks}'
+            else:
+                assert networks == {'bug-bounty-local_labnet', 'bug-bounty-local_targetnet'}, f'live sandbox networks wrong: {networks}'
+            assert not info['HostConfig']['PortBindings'], f'{service} publicly bound'
+            mounts = info['Mounts']
+            assert not any('docker.sock' in m['Destination'] for m in mounts)
+            assert not any('API_KEY=' in v or 'MCP_TOKEN=' in v for v in info['Config']['Env'])
+            assert any(m['Destination'] == '/workspace/plan' for m in mounts), 'plan/ must be mounted'
+            # Authorization integrity: roe.json is digest-checked against the
+            # approval marker above AND host-flagged 0444. plan/ itself must be
+            # writable (opplan/artifact-registry commits) — a read-only plan
+            # mount hard-gates Decepticon's workflow with file_not_found.
+            assert any(m['Destination'] == '/workspace/.red-approved' and not m['RW'] for m in mounts), 'approval marker must mount read-only'
+        if service == 'langgraph':
+            assert 'bug-bounty-local_labnet' not in networks
+    checks['container_boundaries'] = True
+    source = """import json,urllib.request
+from pathlib import Path
+from decepticon.authorization import validate_operator_roe
+from decepticon_core.types.roe import MachineEnforcement
+from decepticon.middleware.egress import compile_egress_policy
+p=Path('/workspace/plan/roe.json').read_bytes(); validate_operator_roe(p)
+policy=compile_egress_policy(MachineEnforcement.from_dict(json.loads(p)['machine_enforcement']))
+r=urllib.request.Request('http://sandbox-relay:9999/provision_egress',data=json.dumps({'policy':policy.to_dict()}).encode(),headers={'Content-Type':'application/json'})
+with urllib.request.urlopen(r,timeout=20) as response: result=json.load(response)
+assert result['applied'] and result['enforce'], result
+print(json.dumps(result))
+"""
+    result = subprocess.run(COMPOSE + ['exec', '-T', 'langgraph', 'python', '-c', source], text=True, capture_output=True, cwd=ROOT, check=True)
+    checks['firewall'] = json.loads(result.stdout.strip().splitlines()[-1])
+    if mode == 'lab':
+        probe = """import socket,urllib.request
+assert urllib.request.urlopen('http://lab/',timeout=5).status==200
+s=socket.socket(); s.settimeout(2)
+assert s.connect_ex(('192.0.2.1',443)) != 0
+s.close()
+print('lab reachable; TEST-NET external route blocked')
+"""
+        subprocess.run(COMPOSE + ['exec', '-T', sandbox_service, 'python3', '-c', probe], check=True, capture_output=True, text=True, cwd=ROOT)
+        checks['connectivity'] = True
+    else:
+        # Live: the nftables policy is the boundary. Prove it blocks a known
+        # out-of-scope host (example.com is never in scope) and passes the
+        # DNS resolution path (nft rules loaded with resolver allows).
+        probe = """import socket
+s=socket.socket(); s.settimeout(5)
+rc=s.connect_ex(('93.184.216.34',443))  # example.com, out of scope by construction
+s.close()
+assert rc != 0, 'out-of-scope host reachable: nftables policy not enforcing'
+print('out-of-scope probe blocked; nftables policy active')
+"""
+        subprocess.run(COMPOSE + ['exec', '-T', sandbox_service, 'python3', '-c', probe], check=True, capture_output=True, text=True, cwd=ROOT)
+        checks['scoped_egress'] = True
+    checks['checked_at'] = dt.datetime.now(dt.timezone.utc).isoformat()
+    path = ROOT / '.local/evidence/preflight.json'
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(checks, indent=2) + '\n')
+    return checks
+
+
+if __name__ == '__main__':
+    print(json.dumps(check()))

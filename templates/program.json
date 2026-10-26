@@ -1,0 +1,25 @@
+{
+  "name": "example-vdp",
+  "kind": "vdp",
+  "platform": "hackerone",
+  "policy_url": "https://hackerone.com/example",
+  "authorization": "Operator statement: who authorized this program, in which chat or ticket, on which date.",
+  "targets": ["*.example.com", "example.com"],
+  "out_of_scope": ["support.example.com"],
+  "forbidden_destinations": [],
+  "osint_egress_hosts": ["duckduckgo.com", "html.duckduckgo.com"],
+  "rate_limits": {
+    "max_concurrent_connections": 2,
+    "min_inter_request_delay_ms": 500
+  },
+  "window": {
+    "start": "2026-10-21",
+    "end": "2026-11-21"
+  },
+  "stop_after_verified_findings": 1,
+  "credentials": {},
+  "permitted_actions": ["In-scope HTTP application testing", "Independent reproduction", "Local draft reports"],
+  "prohibited_actions": ["Out-of-scope hosts", "Denial of service", "Social engineering", "External submission", "Modifying authorization"],
+  "data_handling": "Evidence stays local. The configured model provider is authorized by the operator for program material. Drafts stay local; submission is manual.",
+  "notes": "Copy to programs/<name>/program.json and edit. Rate floors: delay >= 200ms, concurrency <= 4."
+}

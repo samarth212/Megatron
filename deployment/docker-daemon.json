@@ -1,0 +1,5 @@
+{
+  "data-root": "/mnt/lima-colima/docker",
+  "exec-opts": ["native.cgroupdriver=cgroupfs"],
+  "features": {"buildkit": true, "containerd-snapshotter": true}
+}
