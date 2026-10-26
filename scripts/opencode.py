@@ -13,7 +13,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 def environment(job=None):
     job = job or jobs.selected(ROOT)
     env=os.environ.copy()
-    provider=json.loads((ROOT/'.local/secrets/provider.json').read_text())
+    provider=json.loads((job.secrets/'provider.json').read_text())
     runtime=json.loads((job.secrets/'runtime.json').read_text())
     env.update(SEVEN_API_KEY=provider['api_key'],DECEPTICON_MCP_TOKEN=runtime['DECEPTICON_MCP_TOKEN'],
         OPENCODE_CONFIG=str(job.supervisor/'opencode.json'),

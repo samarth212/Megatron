@@ -117,6 +117,7 @@ def configure_job(job):
     lab = program['kind'] == 'lab'
 
     provider = json.loads((LOCAL / 'secrets/provider.json').read_text())
+    private_json(job.secrets / 'provider.json', provider)
     path = job.secrets / 'runtime.json'
     runtime = json.loads(path.read_text()) if path.exists() else {k: secrets.token_hex(24) for k in ['POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'LITELLM_MASTER_KEY', 'LITELLM_SALT_KEY', 'DECEPTICON_MCP_TOKEN']}
     runtime['LITELLM_MASTER_KEY'] = 'sk-' + runtime['LITELLM_MASTER_KEY'].removeprefix('sk-')

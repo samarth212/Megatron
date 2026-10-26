@@ -79,6 +79,19 @@ class ConfigurationTests(unittest.TestCase):
             configure.configuration_job('another-program', a.id)
         self.assertEqual(jobs.load(self.root, a.id).program, 'local-lab')
 
+    def test_changing_provider_defaults_does_not_change_an_existing_job(self):
+        a = self.configure(job_id='job-one')
+        jobs.atomic_json(self.root / '.local/secrets/provider.json', {
+            'base_url':'https://other.invalid/v1', 'api_key':'other-test-only', 'model':'another',
+        })
+        b = self.configure(job_id='job-two')
+        with patch.object(opencode, 'ROOT', self.root):
+            self.assertEqual(opencode.environment(a)['SEVEN_API_KEY'], 'test-only')
+            self.assertEqual(opencode.environment(b)['SEVEN_API_KEY'], 'other-test-only')
+        one = json.loads((a.supervisor/'opencode.json').read_text())
+        two = json.loads((b.supervisor/'opencode.json').read_text())
+        self.assertNotEqual(one['model'], two['model'])
+
     def test_opencode_uses_job_credentials_and_session_storage(self):
         a = self.configure(job_id='job-one')
         b = self.configure(job_id='job-two')

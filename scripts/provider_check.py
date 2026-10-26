@@ -15,7 +15,7 @@ def main():
     parser.add_argument('--job')
     args = parser.parse_args()
     job = jobs.selected(ROOT, args.job)
-    config = json.loads((ROOT / '.local/secrets/provider.json').read_text())
+    config = json.loads((job.secrets / 'provider.json').read_text())
     messages = [{'role': 'user', 'content': 'Call lab_ping with value ready. This is a harmless integration test.'}]
     payload = {'model': config['model'], 'messages': messages, 'max_tokens': 256,
                'tools': [{'type': 'function', 'function': {'name': 'lab_ping', 'description': 'Return a readiness value', 'parameters': {'type': 'object', 'properties': {'value': {'type': 'string'}}, 'required': ['value']}}}],
