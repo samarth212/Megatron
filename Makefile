@@ -19,6 +19,7 @@ pull:
 build:
 	test "$$(git -C .local/upstream/decepticon rev-parse HEAD)" = "$(PIN)"
 	$(DOCKER) build -t bug-bounty-langgraph:409ac92 -f .local/upstream/decepticon/containers/langgraph.Dockerfile .local/upstream/decepticon
+	$(DOCKER) build -t megatron-langgraph:409ac92-guards1 -f deployment/runtime.Dockerfile deployment
 	$(DOCKER) build -t bug-bounty-litellm:409ac92 -f .local/upstream/decepticon/containers/litellm.Dockerfile .local/upstream/decepticon
 	$(DOCKER) build -t bug-bounty-sandbox:409ac92 -f .local/upstream/decepticon/containers/sandbox.Dockerfile .local/upstream/decepticon
 	$(DOCKER) build -t bug-bounty-sandbox-local:409ac92 -f deployment/sandbox.Dockerfile deployment
