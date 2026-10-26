@@ -112,6 +112,9 @@ def configure(name=None, job_id=None, new_job=False):
 
 
 def configure_job(job):
+    for marker in ['temporal-submission.json','temporal-launch.json']:
+        if (job.supervisor/marker).exists():
+            raise ValueError('This job has a Temporal submission; create a new job instead of changing its configuration')
     name = job.program
     program = programs.load(ROOT, name)
     lab = program['kind'] == 'lab'

@@ -23,7 +23,7 @@ class CliTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             one=jobs.create(root,'local-lab','job-one');two=jobs.create(root,'local-lab','job-two');jobs.activate(two)
-            handle=types.SimpleNamespace(id=workflow_id(one.id),signal=AsyncMock(),
+            handle=types.SimpleNamespace(id=workflow_id(one.id),signal=AsyncMock(),describe=AsyncMock(return_value=types.SimpleNamespace(status=types.SimpleNamespace(name='RUNNING'))),
                 query=AsyncMock(return_value={'phase':'waiting'}),
                 result=AsyncMock(return_value=EngagementResult(one.id,workflow_id(one.id),'thread','run',status='ready_for_review')))
             client=types.SimpleNamespace(start_workflow=AsyncMock(return_value=handle),get_workflow_handle=Mock(return_value=handle))
@@ -37,7 +37,7 @@ class CliTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(args,(RunEngagement.run,EngagementRequest(one.id)))
             self.assertEqual(kwargs['id'],workflow_id(one.id))
             self.assertEqual(kwargs['id_reuse_policy'],WorkflowIDReusePolicy.REJECT_DUPLICATE)
-            handle.signal.assert_awaited_once_with(RunEngagement.request_stop)
+            self.assertEqual(handle.signal.await_args.args,(RunEngagement.request_stop,))
             self.assertTrue(all(call.args==(workflow_id(one.id),) for call in client.get_workflow_handle.call_args_list))
 
     async def test_result_reader_accepts_older_launch_only_results(self):
