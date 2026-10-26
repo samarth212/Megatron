@@ -21,6 +21,7 @@ from opencode import ROOT, command, environment
 from preflight import check
 from preflight import DOCKER
 import jobs
+from completion import saved_completion
 
 def bind_job(job):
     global JOB, RUNTIME, STATE, API, CONTROL, PROGRAM, WORKSPACE, COMPOSE
@@ -94,30 +95,9 @@ def ours(thread):
         name=named(resolved(thread))
     return name==PROGRAM if name is not None else False
 
-def stop_after():
-    """Verified-findings threshold from the program's compiled RoE."""
-    try:
-        roe=json.loads((WORKSPACE/'plan/roe.json').read_text())
-        return max(1,int(roe.get('stop_after_verified_findings',1)))
-    except (OSError,ValueError,KeyError): return 1
-
-def owned_file(path):
-    return path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(WORKSPACE.resolve())
-
-
 def completion():
-    """Completion evidence from saved files, never from model prose."""
-    reports=sorted(p for p in (WORKSPACE/'report').glob('*.md') if owned_file(p))
-    if not reports: return None
-    verified=[]
-    for finding in sorted((WORKSPACE/'findings').glob('*.md')):
-        if not owned_file(finding): continue
-        try: text=finding.read_text(errors='replace')
-        except OSError: continue
-        if re.search(r'^verification_status:\s*verified\s*$',text,re.M): verified.append(finding)
-    if len(verified)<stop_after(): return None
-    return {'reports':[str(p.relative_to(ROOT)) for p in reports],
-            'verified':[str(p.relative_to(ROOT)) for p in verified]}
+    return saved_completion(ROOT, WORKSPACE)
+
 
 def snapshot():
     rows=api('/threads/search',{'limit':100})
