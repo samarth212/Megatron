@@ -168,13 +168,15 @@ def configure_job(job):
                 marker.mkdir(parents=True)
             approve_mod.approve(marker, roe_path)
     else:
-        # program.json is the source of truth: regenerate, invalidate approval.
+        # Keep a directory bind even before approval. Invalidate only the
+        # digest, so Compose never substitutes a file mount for a directory.
+        if marker.is_symlink():
+            raise ValueError('approval directory cannot be a symlink')
         private_json(roe_path, roe)
         if marker.is_file():
             marker.unlink()
-        elif marker.is_dir():
-            import shutil
-            shutil.rmtree(marker)
+        marker.mkdir(exist_ok=True)
+        (marker / 'approved').unlink(missing_ok=True)
     (engagement / 'plan/program-scope.md').write_text(scope)
 
     supervisor = job.supervisor
