@@ -29,7 +29,6 @@ launch_lock = asyncio.Lock()
 ENGAGEMENT = os.environ['DECEPTICON_ENGAGEMENT']
 TARGETS = json.loads(os.environ.get('BB_TARGETS') or '["http://lab"]')
 CREDENTIALS = json.loads(os.environ.get('BB_CREDENTIALS') or '{}')
-LIVE = os.environ.get('BB_PROFILE') == 'live'
 GOAL = ('Execute the complete black-box application test now against the authorized in-scope targets. '
         'Obey the RoE rate limits; they are machine-enforced and violations kill the engagement. '
         'Do not test out-of-scope hosts, localhost, the host machine, or control-plane services. '

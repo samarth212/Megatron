@@ -10,7 +10,7 @@ reaches this; it is an operator console.
 
 Binds to the Tailscale IPv4 by default so it is reachable only from the
 tailnet, and requires a per-install token. It never reads or returns the
-secret files under .local/secrets.
+secret file contents to the browser.
 """
 import argparse
 import datetime as dt
@@ -33,22 +33,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import programs  # noqa: E402
+import jobs
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LOCAL = ROOT / '.local'
-ENGAGEMENT = LOCAL / 'engagement'
-SUPERVISOR = LOCAL / 'supervisor'
-PROGRAM_FILE = LOCAL / 'program'
 JOBS = LOCAL / 'panel' / 'jobs'
 TOKEN_FILE = LOCAL / 'secrets' / 'panel.token'
 DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
-COMPOSE = [DOCKER, 'compose', '--env-file', str(LOCAL / 'secrets' / 'stack.env'), '-f', str(ROOT / 'compose.yaml')]
-LANGGRAPH_API = 'http://127.0.0.1:12024'  # same host binding the controller uses
 
 # Long-running targets run as a background job whose output is tailed in the UI.
 # Fast controls run inline. Nothing here accepts a free-form command.
-MAKE_ACTIONS = {'configure', 'build', 'pull', 'up', 'preflight', 'provider_check', 'approve', 'tick', 'stop'}
-MAKE_TARGET = {'provider_check': 'provider-check'}
+MAKE_ACTIONS = {'configure', 'build', 'pull', 'up', 'preflight', 'provider_check', 'approve', 'tick', 'stop', 'new_job'}
+MAKE_TARGET = {'provider_check': 'provider-check', 'new_job':'configure'}
 FAST_ACTIONS = {
     'pause': [sys.executable, 'scripts/supervise.py', 'pause'],
     'resume': [sys.executable, 'scripts/supervise.py', 'resume'],
@@ -78,7 +74,16 @@ def load_token():
 
 
 def active_program():
-    return PROGRAM_FILE.read_text().strip() if PROGRAM_FILE.is_file() else 'local-lab'
+    return jobs.selected(ROOT).program
+
+
+def list_jobs():
+    directory = LOCAL / 'jobs'
+    if not directory.is_dir():
+        return []
+    return [{'id':job.id, 'program':job.program} for job in
+            (jobs.load(ROOT, path.name) for path in sorted(directory.iterdir())
+             if path.is_dir() and not path.is_symlink() and (path / 'job.json').is_file())]
 
 
 def profile_for(name):
@@ -90,24 +95,31 @@ def list_programs():
     directory = ROOT / 'programs'
     if directory.is_dir():
         for child in sorted(directory.iterdir()):
-            if child.is_dir() and (child / 'program.json').is_file():
+            if child.is_dir() and programs.NAME_RE.fullmatch(child.name) and (child / 'program.json').is_file():
                 names.append(child.name)
     return names
 
 
-def supervisor_state():
-    path = SUPERVISOR / 'state.json'
+def supervisor_state(job=None):
+    job = job or jobs.selected(ROOT)
+    path = job.supervisor / 'state.json'
     if not path.is_file():
         return {}
     try:
-        return json.loads(path.read_text())
+        state = json.loads(path.read_text())
+        if job.id and state.get('job_id') != job.id:
+            return {'phase':'needs_attention', 'reason':'state belongs to another job'}
+        return state
     except (OSError, ValueError):
         return {}
 
 
-def compose_ps(name):
-    out = subprocess.run(COMPOSE + ['--profile', profile_for(name), 'ps', '--format', 'json'],
-                         cwd=ROOT, capture_output=True, text=True, timeout=20)
+def compose_ps(job=None):
+    job = job or jobs.selected(ROOT)
+    if not job.stack_env.exists():
+        return {'services':[], 'error':'Configure this job first'}
+    out = subprocess.run(jobs.compose(job, DOCKER) + ['ps', '--format', 'json'],
+                         cwd=ROOT, env=jobs.deployment_environment(job), capture_output=True, text=True, timeout=20)
     if out.returncode != 0:
         return {'error': (out.stderr or out.stdout or 'docker compose ps failed').strip()[:400]}
     rows = []
@@ -133,17 +145,20 @@ def compose_ps(name):
     return {'services': services}
 
 
-def roe_summary():
+def roe_summary(job=None):
     """Non-secret scope summary + exact-byte approval status. No credentials."""
-    roe_path = ENGAGEMENT / 'plan' / 'roe.json'
+    job = job or jobs.selected(ROOT)
+    roe_path = job.workspace / 'plan' / 'roe.json'
     if not roe_path.is_file():
         return {'present': False}
     try:
         roe = json.loads(roe_path.read_text())
     except (OSError, ValueError) as exc:
         return {'present': True, 'error': str(exc)[:200]}
+    if roe.get('engagement_name') != job.engagement:
+        return {'present':True, 'error':'RoE belongs to another job'}
     approved = False
-    marker = ENGAGEMENT / '.red-approved'
+    marker = job.workspace / '.red-approved'
     candidate = marker / 'approved' if marker.is_dir() else marker
     if candidate.is_file():
         want = 'roe:' + hashlib.sha256(roe_path.read_bytes()).hexdigest()
@@ -161,8 +176,11 @@ def roe_summary():
     }
 
 
-def evidence_counts():
-    findings = sorted((ENGAGEMENT / 'findings').glob('*.md')) if (ENGAGEMENT / 'findings').is_dir() else []
+def evidence_counts(job=None):
+    job = job or jobs.selected(ROOT)
+    def owned(path):
+        return path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(job.workspace.resolve())
+    findings = sorted(p for p in (job.workspace / 'findings').glob('*.md') if owned(p))
     verified = 0
     import re
     for f in findings:
@@ -171,13 +189,14 @@ def evidence_counts():
                 verified += 1
         except OSError:
             pass
-    reports = sorted((ENGAGEMENT / 'report').glob('*.md')) if (ENGAGEMENT / 'report').is_dir() else []
+    reports = sorted(p for p in (job.workspace / 'report').glob('*.md') if owned(p))
     return {'findings': len(findings), 'verified': verified, 'reports': len(reports)}
 
 
-def _lg(path, body=None, timeout=5):
+def _lg(path, body=None, timeout=5, job=None):
     """Read-only call to the local LangGraph API (no auth, loopback only)."""
-    req = urllib.request.Request(LANGGRAPH_API + path,
+    job = job or jobs.selected(ROOT)
+    req = urllib.request.Request(job.api + path,
                                  data=None if body is None else json.dumps(body).encode(),
                                  headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -210,28 +229,32 @@ def _message_view(m):
     return {'role': role, 'name': name, 'text': (text or '').strip()[:700], 'tools': tools}
 
 
-def agent_activity(program):
+def agent_activity(program, job=None):
     """Live Decepticon run + subagent progress from the LangGraph API. Read-only
     and defensive: if the stack is down or there's no thread yet, say so."""
+    job = job or jobs.selected(ROOT)
     try:
-        rows = _lg('/threads/search', {'limit': 100})
+        rows = _lg('/threads/search', {'limit': 100}, job=job)
     except Exception:
         return {'available': False}
     threads = rows if isinstance(rows, list) else []
     selected = None
     for t in threads:
         values = t.get('values')
-        if isinstance(values, dict) and values.get('engagement_name') == program:
+        if not isinstance(values, dict):
+            try:
+                values = _lg('/threads/' + t['thread_id'] + '/state', job=job).get('values')
+            except (OSError, ValueError, KeyError):
+                continue
+        if isinstance(values, dict) and values.get('engagement_name') == job.engagement:
             selected = t
             break
-    if selected is None and len(threads) == 1:
-        selected = threads[0]
     if selected is None:
         return {'available': True, 'thread': None, 'threads': len(threads)}
     tid = selected.get('thread_id')
     try:
-        state = _lg('/threads/' + tid + '/state')
-        runs = _lg('/threads/' + tid + '/runs?limit=1')
+        state = _lg('/threads/' + tid + '/state', job=job)
+        runs = _lg('/threads/' + tid + '/runs?limit=1', job=job)
     except Exception:
         return {'available': True, 'thread': tid, 'messages': 0, 'tasks': [], 'agents': [], 'recent': []}
     values = (state.get('values') or {}) if isinstance(state, dict) else {}
@@ -248,9 +271,10 @@ def agent_activity(program):
             'updated_at': selected.get('updated_at')}
 
 
-def supervisor_turn():
+def supervisor_turn(job=None):
     """Latest OpenCode supervisory turn: tools used and a text tail."""
-    logs = sorted(SUPERVISOR.glob('turn-*.jsonl')) if SUPERVISOR.is_dir() else []
+    job = job or jobs.selected(ROOT)
+    logs = sorted(job.supervisor.glob('turn-*.jsonl')) if job.supervisor.is_dir() else []
     if not logs:
         return None
     path = logs[-1]
@@ -277,8 +301,10 @@ def supervisor_turn():
             'text': ''.join(texts)[-1500:]}
 
 
-def service_status():
-    out = subprocess.run([sys.executable, 'scripts/service.py', 'status'],
+def service_status(job=None):
+    job = job or jobs.selected(ROOT)
+    command = [sys.executable, 'scripts/service.py', 'status'] + (['--job', job.id] if job.id else [])
+    out = subprocess.run(command,
                          cwd=ROOT, capture_output=True, text=True, timeout=15)
     text = (out.stdout + out.stderr).strip()
     loaded = 'not loaded' not in text.lower() and bool(text)
@@ -294,16 +320,19 @@ def job_view():
         tail = pathlib.Path(j['log']).read_text(errors='replace')[-6000:]
     except OSError:
         pass
-    return {'action': j['action'], 'program': j['program'], 'status': j['status'],
+    return {'action': j['action'], 'program': j['program'], 'job_id':j.get('job_id'), 'status': j['status'],
             'returncode': j.get('returncode'), 'started': j['started'], 'tail': tail}
 
 
-def build_status():
-    name = active_program()
-    state = supervisor_state()
+def build_status(job=None):
+    job = job or jobs.selected(ROOT)
+    name = job.program
+    state = supervisor_state(job)
     return {
         'now': now(),
         'active_program': name,
+        'active_job':job.id,
+        'jobs':list_jobs(),
         'profile': profile_for(name),
         'programs': list_programs(),
         'supervisor': {
@@ -317,49 +346,71 @@ def build_status():
             'last_summary': (state.get('last_summary') or '')[-4000:],
             'reports': state.get('reports'),
         },
-        'turn': supervisor_turn(),
-        'agent': agent_activity(name),
-        'service': service_status(),
-        'compose': compose_ps(name),
-        'roe': roe_summary(),
-        'evidence': evidence_counts(),
+        'turn': supervisor_turn(job),
+        'agent': agent_activity(name, job),
+        'service': service_status(job),
+        'compose': compose_ps(job),
+        'roe': roe_summary(job),
+        'evidence': evidence_counts(job),
         'job': job_view(),
     }
 
 
-def _run_job(action, program):
-    global CURRENT_JOB
-    JOBS.mkdir(parents=True, exist_ok=True)
-    stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-    log = JOBS / f'{stamp}-{action}.log'
+def action_command(action, program, job):
     if action in MAKE_ACTIONS:
-        target = MAKE_TARGET.get(action, action)
-        cmd = ['make', target, f'PROGRAM={program}']
-    else:
-        cmd = FAST_ACTIONS[action]
-    with log.open('w') as fh:
-        fh.write(f'$ {" ".join(cmd)}\n# started {now()}\n\n')
-        fh.flush()
-        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT)
-        CURRENT_JOB.update(pid=proc.pid, log=str(log))
-        rc = proc.wait()
-        fh.write(f'\n# exit {rc} at {now()}\n')
-    CURRENT_JOB.update(status='done', returncode=rc)
+        command = ['make', MAKE_TARGET.get(action, action), f'PROGRAM={program}']
+        if action == 'new_job':
+            command.append('NEW=1')
+        elif job.id:
+            command.append(f'JOB={job.id}')
+        return command
+    return list(FAST_ACTIONS[action]) + (['--job', job.id] if job.id else [])
 
 
-def start_action(action, program):
+def _run_job(action, program, job):
+    global CURRENT_JOB
+    directory = JOBS / (job.id or 'legacy')
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    log = directory / f'{stamp}-{action}.log'
+    command = action_command(action, program, job)
+    env = os.environ.copy()
+    env.pop('BB_JOB_ID', None)
+    if job.id and action != 'new_job':
+        env['BB_JOB_ID'] = job.id
+    try:
+        with log.open('w') as stream:
+            stream.write(f'$ {" ".join(command)}\n# started {now()}\n\n')
+            stream.flush()
+            process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            CURRENT_JOB.update(pid=process.pid, log=str(log))
+            code = process.wait()
+            stream.write(f'\n# exit {code} at {now()}\n')
+        CURRENT_JOB.update(status='done', returncode=code)
+    except OSError as error:
+        log.write_text(str(error))
+        CURRENT_JOB.update(status='done', returncode=1, log=str(log))
+
+
+def start_action(action, program, job_id=None):
     global CURRENT_JOB
     if action not in MAKE_ACTIONS and action not in FAST_ACTIONS:
-        return 400, {'error': f'unknown action: {action}'}
+        return 400, {'error':f'unknown action: {action}'}
     if program not in list_programs():
-        return 400, {'error': f'unknown program: {program}'}
+        return 400, {'error':f'unknown program: {program}'}
+    try:
+        job = jobs.selected(ROOT, job_id)
+    except (ValueError, OSError, KeyError) as error:
+        return 400, {'error':str(error)}
+    if action != 'new_job' and job.program != program:
+        return 400, {'error':'Program does not match this job. Use New job to select another program.'}
     with JOB_LOCK:
         if CURRENT_JOB is not None and CURRENT_JOB['status'] == 'running':
-            return 409, {'error': f"a job is already running: {CURRENT_JOB['action']}"}
-        CURRENT_JOB = {'action': action, 'program': program, 'status': 'running',
-                       'started': now(), 'log': '', 'pid': None, 'returncode': None}
-    threading.Thread(target=_run_job, args=(action, program), daemon=True).start()
-    return 200, {'started': action, 'program': program}
+            return 409, {'error':f"a panel action is already running: {CURRENT_JOB['action']}"}
+        CURRENT_JOB = {'action':action, 'program':program, 'job_id':job.id, 'status':'running',
+                       'started':now(), 'log':'', 'pid':None, 'returncode':None}
+    threading.Thread(target=_run_job, args=(action, program, job), daemon=True).start()
+    return 200, {'started':action, 'program':program, 'job_id':job.id}
 
 
 PAGE = """<!doctype html>
@@ -421,9 +472,12 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
   <h1>Bug-Bounty Rig</h1>
   <span id="statePill" class="badge b-mut">loading…</span>
   <span style="flex:1"></span>
+  <span class="tag">job</span>
+  <select id="jobsel"></select>
   <span class="tag">program</span>
   <select id="prog"></select>
   <button id="btnConfigure" class="go" title="make configure PROGRAM=… (clears prior approval)">Apply / Configure</button>
+  <button data-act="new_job">New job</button>
   <button id="btnHelp" title="How everything works">Help</button>
   <span id="err"></span>
 </header>
@@ -555,6 +609,8 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
 <script>
 const $=s=>document.querySelector(s);
 let selTouched=false;
+let selectedJob=new URLSearchParams(location.search).get('job')||'';
+$('#jobsel').addEventListener('change',()=>{selectedJob=$('#jobsel').value;selTouched=false;refresh();});
 $('#prog').addEventListener('change',()=>{selTouched=true;});
 function pill(el,text,cls){el.textContent=text;el.className='badge '+cls;}
 function esc(s){return (s==null?'':String(s)).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
@@ -565,9 +621,10 @@ async function act(action){
   $('#err').textContent='';
   try{
     const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action,program})});
+      body:JSON.stringify({action,program,job_id:$('#jobsel').value||null})});
     const j=await r.json();
     if(!r.ok){$('#err').textContent=j.error||('error '+r.status);}
+    else if(action==='new_job'){selectedJob='';selTouched=false;}
   }catch(e){$('#err').textContent=String(e);}
   refresh();
 }
@@ -612,6 +669,11 @@ function render(s){
   if(['retry_wait','report_review'].includes(phase))cls='b-warn';
   if(['needs_attention','paused'].includes(phase))cls='b-bad';
   pill($('#statePill'),phase,cls);
+  const jobsel=$('#jobsel');
+  jobsel.innerHTML='';
+  if(!(s.jobs||[]).length){const o=document.createElement('option');o.value='';o.textContent='not configured';jobsel.appendChild(o);}
+  (s.jobs||[]).forEach(j=>{const o=document.createElement('option');o.value=j.id;o.textContent=j.id+' / '+j.program;jobsel.appendChild(o);});
+  jobsel.value=s.active_job||'';
   // program select
   const sel=$('#prog');
   if(sel.options.length!==s.programs.length||sel.dataset.active!==s.active_program){
@@ -668,7 +730,7 @@ function render(s){
 }
 let timer=null;
 async function refresh(){
-  try{const r=await fetch('/api/status');if(r.status===401){location.href='/';return;}
+  try{const r=await fetch('/api/status'+(selectedJob?'?job='+encodeURIComponent(selectedJob):''));if(r.status===401){location.href='/';return;}
     const s=await r.json();render(s);$('#err').textContent='';}
   catch(e){$('#err').textContent='status error: '+e;}
 }
@@ -728,7 +790,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(401, json.dumps({'error': 'unauthorized'}))
                 return
             try:
-                self._send(200, json.dumps(build_status()))
+                job_id = (urllib.parse.parse_qs(parsed.query).get('job') or [None])[0]
+                self._send(200, json.dumps(build_status(jobs.selected(ROOT, job_id))))
             except Exception as exc:  # status must never 500 the UI into a loop
                 self._send(200, json.dumps({'error': str(exc)[:300], 'now': now()}))
             return
@@ -749,7 +812,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         action = str(payload.get('action', ''))
         program = str(payload.get('program') or active_program())
-        code, body = start_action(action, program)
+        code, body = start_action(action, program, payload.get('job_id'))
         self._send(code, json.dumps(body))
 
 
