@@ -3,7 +3,7 @@
 
 A single stdlib HTTP server that shows live status and runs the *existing*
 make targets. It adds no new capability: every action maps to a Makefile
-target or a supervise/service subcommand the operator already runs by hand,
+target or a Temporal worker command the operator already runs by hand,
 so the scope/approval gates (configure clears approval; approve writes the
 exact-byte digest; preflight fails closed) are untouched. The model never
 reaches this; it is an operator console.
@@ -15,7 +15,6 @@ secret file contents to the browser.
 import argparse
 import datetime as dt
 import hashlib
-import html
 import http.cookies
 import json
 import os
@@ -43,14 +42,12 @@ DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
 
 # Long-running targets run as a background job whose output is tailed in the UI.
 # Fast controls run inline. Nothing here accepts a free-form command.
-MAKE_ACTIONS = {'configure', 'build', 'pull', 'up', 'preflight', 'provider_check', 'approve', 'tick', 'stop', 'new_job'}
-MAKE_TARGET = {'provider_check': 'provider-check', 'new_job':'configure'}
+MAKE_ACTIONS = {'configure','build','pull','up','preflight','provider_check','approve','start','stack_stop','new_job'}
+MAKE_TARGET = {'provider_check':'provider-check','new_job':'configure','start':'run','stack_stop':'stack-stop'}
 FAST_ACTIONS = {
-    'pause': [sys.executable, 'scripts/supervise.py', 'pause'],
-    'resume': [sys.executable, 'scripts/supervise.py', 'resume'],
-    'service_install': [sys.executable, 'scripts/service.py', 'install'],
-    'service_start': [sys.executable, 'scripts/service.py', 'start'],
-    'service_stop': [sys.executable, 'scripts/service.py', 'stop'],
+    'stop': ['temporal_jobs.py','stop'],
+    'service_install': ['service.py','install'],
+    'service_start': ['service.py','start'],
 }
 
 JOB_LOCK = threading.Lock()
@@ -100,18 +97,21 @@ def list_programs():
     return names
 
 
-def supervisor_state(job=None):
-    job = job or jobs.selected(ROOT)
-    path = job.supervisor / 'state.json'
-    if not path.is_file():
-        return {}
+def temporal_python():
+    return str(ROOT/'.local/temporal-venv/bin/python')
+
+
+def workflow_state(job):
+    if not job.id: return {'phase':'not_configured','reason':'Create a named job first'}
     try:
-        state = json.loads(path.read_text())
-        if job.id and state.get('job_id') != job.id:
-            return {'phase':'needs_attention', 'reason':'state belongs to another job'}
+        out=subprocess.run([temporal_python(),'scripts/temporal_jobs.py','status','--job',job.id],
+            cwd=ROOT,capture_output=True,text=True,timeout=12)
+        if out.returncode: raise ValueError('status unavailable')
+        state=json.loads(out.stdout)
+        if state.get('job_id')!=job.id:raise ValueError('foreign status')
         return state
-    except (OSError, ValueError):
-        return {}
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {'phase':'unavailable','reason':'Check the local Temporal service and worker setup'}
 
 
 def compose_ps(job=None):
@@ -271,44 +271,14 @@ def agent_activity(program, job=None):
             'updated_at': selected.get('updated_at')}
 
 
-def supervisor_turn(job=None):
-    """Latest OpenCode supervisory turn: tools used and a text tail."""
-    job = job or jobs.selected(ROOT)
-    logs = sorted(job.supervisor.glob('turn-*.jsonl')) if job.supervisor.is_dir() else []
-    if not logs:
-        return None
-    path = logs[-1]
-    texts, tools, errors = [], [], 0
+def worker_status():
     try:
-        for line in path.read_text(errors='replace').splitlines():
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(ev, dict):
-                continue
-            part = ev.get('part', {}) if isinstance(ev.get('part'), dict) else {}
-            kind = ev.get('type')
-            if kind == 'text':
-                texts.append(part.get('text', ''))
-            elif kind == 'tool_use':
-                tools.append(part.get('tool', ''))
-            elif kind == 'error':
-                errors += 1
-    except OSError:
-        return None
-    return {'name': path.stem, 'tools': [t for t in tools if t], 'errors': errors,
-            'text': ''.join(texts)[-1500:]}
-
-
-def service_status(job=None):
-    job = job or jobs.selected(ROOT)
-    command = [sys.executable, 'scripts/service.py', 'status'] + (['--job', job.id] if job.id else [])
-    out = subprocess.run(command,
-                         cwd=ROOT, capture_output=True, text=True, timeout=15)
-    text = (out.stdout + out.stderr).strip()
-    loaded = 'not loaded' not in text.lower() and bool(text)
-    return {'loaded': loaded, 'detail': text[:400]}
+        out=subprocess.run([sys.executable,'scripts/service.py','status'],
+            cwd=ROOT,capture_output=True,text=True,timeout=5)
+        text=(out.stdout+out.stderr).strip()
+        return {'loaded':out.returncode==0 and 'not loaded' not in text.lower() and bool(text),'detail':text[:400]}
+    except (OSError,subprocess.SubprocessError):
+        return {'loaded':False,'detail':'Worker service status unavailable'}
 
 
 def job_view():
@@ -327,7 +297,7 @@ def job_view():
 def build_status(job=None):
     job = job or jobs.selected(ROOT)
     name = job.program
-    state = supervisor_state(job)
+    state = workflow_state(job)
     return {
         'now': now(),
         'active_program': name,
@@ -335,20 +305,9 @@ def build_status(job=None):
         'jobs':list_jobs(),
         'profile': profile_for(name),
         'programs': list_programs(),
-        'supervisor': {
-            'phase': state.get('phase'),
-            'turns': state.get('turns'),
-            'failures': state.get('failures'),
-            'reason': state.get('reason'),
-            'next_tick': state.get('next_tick'),
-            'updated_at': state.get('updated_at'),
-            'thread_id': state.get('thread_id'),
-            'last_summary': (state.get('last_summary') or '')[-4000:],
-            'reports': state.get('reports'),
-        },
-        'turn': supervisor_turn(job),
+        'workflow':state,
         'agent': agent_activity(name, job),
-        'service': service_status(job),
+        'worker': worker_status(),
         'compose': compose_ps(job),
         'roe': roe_summary(job),
         'evidence': evidence_counts(job),
@@ -364,7 +323,9 @@ def action_command(action, program, job):
         elif job.id:
             command.append(f'JOB={job.id}')
         return command
-    return list(FAST_ACTIONS[action]) + (['--job', job.id] if job.id else [])
+    script,operation=FAST_ACTIONS[action]
+    if action=='stop': return [temporal_python(),'scripts/'+script,operation,'--job',job.id]
+    return [sys.executable,'scripts/'+script,operation]
 
 
 def _run_job(action, program, job):
@@ -404,6 +365,16 @@ def start_action(action, program, job_id=None):
         return 400, {'error':str(error)}
     if action != 'new_job' and job.program != program:
         return 400, {'error':'Program does not match this job. Use New job to select another program.'}
+    if action in {'start','stop'} and not job.id:
+        return 400, {'error':'Create a named job first'}
+    if action in FAST_ACTIONS:
+        try:
+            out=subprocess.run(action_command(action,program,job),cwd=ROOT,
+                capture_output=True,text=True,timeout=12)
+            if out.returncode:return 503, {'error':'Action failed; check the local Temporal service and worker setup'}
+            return 200, {'action':action,'job_id':job.id,'output':out.stdout.strip()[:1000]}
+        except (OSError,subprocess.SubprocessError):
+            return 503, {'error':'Action failed; check the local Temporal service and worker setup'}
     with JOB_LOCK:
         if CURRENT_JOB is not None and CURRENT_JOB['status'] == 'running':
             return 409, {'error':f"a panel action is already running: {CURRENT_JOB['action']}"}
@@ -482,21 +453,18 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
   <span id="err"></span>
 </header>
 <div class="wrap">
-  <div class="card"><h2>Supervisor</h2>
-    <div class="row"><span class="k">Phase</span><span class="v" id="sv-phase">—</span></div>
-    <div class="row"><span class="k">Turns / Failures</span><span class="v" id="sv-turns">—</span></div>
-    <div class="row"><span class="k">Next tick</span><span class="v" id="sv-next">—</span></div>
-    <div class="row"><span class="k">launchd service</span><span class="v" id="sv-svc">—</span></div>
-    <div class="row"><span class="k">Updated</span><span class="v mono" id="sv-upd">—</span></div>
-    <div class="row"><span class="k">Last turn (OpenCode)</span><span class="v" id="sv-turn">—</span></div>
-    <div id="sv-reason" class="muted" style="margin:8px 0 10px;font-size:12px"></div>
+  <div class="card"><h2>Job workflow</h2>
+    <div class="row"><span class="k">Phase</span><span class="v" id="wf-phase">—</span></div>
+    <div class="row"><span class="k">Workflow</span><span class="v mono" id="wf-id">—</span></div>
+    <div class="row"><span class="k">Thread</span><span class="v mono" id="wf-thread">—</span></div>
+    <div class="row"><span class="k">Run</span><span class="v mono" id="wf-run">—</span></div>
+    <div class="row"><span class="k">Shared worker service</span><span class="v" id="wf-worker">—</span></div>
+    <div id="wf-reason" class="muted" style="margin:8px 0 10px;font-size:12px"></div>
     <div class="btns">
-      <button class="go" data-act="service_install">Install service</button>
-      <button class="go" data-act="service_start">Start</button>
-      <button data-act="tick">Tick once</button>
-      <button data-act="pause">Pause</button>
-      <button class="go" data-act="resume">Resume</button>
-      <button class="danger" data-act="service_stop">Stop service</button>
+      <button class="go" data-act="start">Start job</button>
+      <button class="danger" data-act="stop">Stop job</button>
+      <button data-act="service_install">Install worker</button>
+      <button data-act="service_start">Start worker</button>
     </div>
   </div>
 
@@ -505,7 +473,7 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
       <tbody id="ps"><tr><td colspan="3" class="muted">—</td></tr></tbody></table>
     <div class="btns" style="margin-top:12px">
       <button class="go" data-act="up">Stack up</button>
-      <button class="danger" data-act="stop">Stack stop</button>
+      <button class="danger" data-act="stack_stop">Stack stop</button>
       <button data-act="build">Build</button>
       <button data-act="pull">Pull images</button>
     </div>
@@ -549,61 +517,19 @@ border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2p
   same <code>make</code> targets you'd run by hand &mdash; it adds no new capability and never bypasses the
   scope or approval gates.</p>
 
-  <h3>The moving parts</h3>
-  <ul>
-   <li><b>This panel</b> reads status (controller state, scope, container health, evidence) and runs one
-       allowlisted action at a time.</li>
-   <li><b>Controller</b> (run under launchd) keeps the engagement alive, ticking every ~15s, and wakes the
-       agent only when a decision is needed. It never tests a target itself.</li>
-   <li><b>OpenCode</b> makes one bounded decision per turn; <b>Decepticon</b> does the actual investigation,
-       verification and report drafting. Evidence lands in <code>.local/jobs/&lt;job-id&gt;/engagement/</code>.</li>
-  </ul>
-  <p>The panel and the controller talk only through files and <code>make</code>/<code>service</code> commands,
-  so either can run without the other.</p>
-
-  <h3>Dashboard panels</h3>
-  <table>
-   <tr><td><b>State pill</b></td><td>Controller phase: <b class="g">ready / supervising / monitoring</b>,
-       <b class="a">retry_wait / report_review</b>, <b class="r">needs_attention / paused</b>.</td></tr>
-   <tr><td><b>Supervisor</b></td><td>Phase, turns/failures, next-tick countdown, launchd service state, last turn summary.</td></tr>
-   <tr><td><b>Containers</b></td><td><code>docker compose ps</code> for the active profile. Shows a connection error until the Docker daemon is up.</td></tr>
-   <tr><td><b>Scope &amp; approval</b></td><td>Compiled engagement, window, in-scope targets, and whether <code>roe.json</code> is approved (exact-byte match).</td></tr>
-   <tr><td><b>Evidence</b></td><td>Findings, how many are <code>verified</code>, and draft reports saved.</td></tr>
-   <tr><td><b>Agent activity</b></td><td>The live Decepticon run from the LangGraph API: run status, message count, the active graph node, which subagents (e.g. <code>finding_verifier</code>, <code>finding_reporter</code>) have been working, and a feed of the most recent agent messages and tool calls. The Supervisor card's &ldquo;Last turn&rdquo; shows the OpenCode supervisor's own tool use.</td></tr>
-   <tr><td><b>Job output</b></td><td>Live tail of the last panel action. Controllers for other jobs keep running.</td></tr>
-  </table>
-
-  <h3>First time for a program (or after any scope change)</h3>
-  <p>Select an existing job, or pick a program and click New job. Then:</p>
+  <h3>Run a job</h3>
   <ol>
-   <li><b>Apply / Configure</b> &mdash; compiles <code>roe.json</code>. For a live program this <b class="a">clears any prior approval</b>.</li>
-   <li><b>Stack up</b> &mdash; starts the pinned containers. Needs the Docker daemon first (<code>colima start</code>).</li>
-   <li><b>Approve RoE</b> &mdash; read the in-scope list, then approve. This authorizes red-team actions within that scope; the pill turns green.</li>
-   <li><b>Preflight</b> &mdash; verifies authorization, isolation, mounts, firewall. It <b class="r">fails closed</b> &mdash; fix anything red first.</li>
-   <li><b>Provider check</b> (once) &mdash; confirms the model provider does tool-calling.</li>
+   <li>Create or select a job, configure its scope, then start its stack.</li>
+   <li>Inspect and approve live scope. Preflight checks authorization and isolation.</li>
+   <li>Start the local Temporal service and shared worker, then choose <b>Start job</b>.</li>
+   <li>Temporal monitors Decepticon and displays saved reports for human review.</li>
   </ol>
-  <p class="muted">Build / Pull images are one-time setup, usually done from the terminal; they're here for convenience but take a while.</p>
-
-  <h3>Running it</h3>
-  <ul>
-   <li><b>Install service</b> then <b>Start</b> &mdash; loads the launchd controller so it ticks on its own and survives reboots. The normal &ldquo;run it&rdquo; path.</li>
-   <li><b>Tick once</b> &mdash; one controller pass <i>now</i>: re-checks scope, reads progress, and if a decision is needed runs one bounded (&le;15 min) supervisory turn. It does real work against the <b>active</b> program's scope &mdash; not a status refresh.</li>
-   <li><b>Pause / Resume</b> &mdash; queued; applied on the next tick (an in-flight model call finishes first).</li>
-   <li><b>Stop service</b> &mdash; unloads the controller (containers keep running). <b>Stack stop</b> &mdash; stops containers; evidence is preserved.</li>
-  </ul>
-
-  <h3>How it finishes</h3>
-  <p>Completion is read from saved files, never from model prose: once a draft report exists and enough findings
-  are marked <code>verification_status: verified</code> (the RoE's <code>stop_after_verified_findings</code>), the
-  pill moves to <b class="a">report_review</b>. <b>Nothing is ever submitted automatically</b> &mdash; drafts stay
-  local for you to review and send by hand.</p>
-
-  <h3>Safety</h3>
-  <ul>
-   <li>Only a fixed allowlist of actions runs; free-form commands are rejected.</li>
-   <li>Secret file contents (<code>stack.env</code>, <code>provider.json</code>, <code>runtime.json</code>) are never returned to the browser. Scope is shown because it's authorization, not a credential.</li>
-   <li>Anyone on your tailnet with the token link can drive the rig, including Approve. Rotate by deleting <code>.local/secrets/panel.token</code> and relaunching.</li>
-  </ul>
+  <p><b>Stop job</b> requests interruption of that job's saved run. Check the workflow result
+  for confirmation. <b>Stack stop</b> stops only the selected job's containers.</p>
+  <p>The worker serves all jobs. Selecting a different job does not redirect a running job.
+  Model calls and target testing begin when a submitted job reaches the worker.</p>
+  <p>Report readiness uses saved status markers; inspect the evidence before approving a report.
+  Nothing submits reports externally. Provider check makes a real model call.</p>
  </div>
 </div>
 <script>
@@ -635,14 +561,12 @@ $('#btnHelp').addEventListener('click',()=>help.classList.add('show'));
 $('#btnHelpClose').addEventListener('click',()=>help.classList.remove('show'));
 help.addEventListener('click',e=>{if(e.target===help)help.classList.remove('show');});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')help.classList.remove('show');});
-function fmtNext(ts){if(!ts)return '—';const d=ts*1000-Date.now();
-  if(d<=0)return 'due';return 'in '+Math.round(d/1000)+'s';}
 function renderAgent(a){
   const badge=$('#agent-badge'),body=$('#agent-body');
   if(!a||!a.available){pill(badge,'offline','b-mut');
     body.innerHTML='<span class="muted">LangGraph agent API not reachable — stack is down or not started yet.</span>';return;}
   if(!a.thread){pill(badge,'no engagement','b-mut');
-    body.innerHTML='<span class="muted">No engagement thread yet. Start the service or Tick once to launch one.</span>';return;}
+    body.innerHTML='<span class="muted">No engagement thread yet. Choose Start job after the stack and Temporal worker are ready.</span>';return;}
   const rs=a.run_status||'idle';
   pill(badge,rs,(rs==='running'||rs==='pending')?'b-warn':(rs==='error'?'b-bad':'b-ok'));
   let h='<div class="statline">';
@@ -662,12 +586,12 @@ function renderAgent(a){
   body.innerHTML=h;
 }
 function render(s){
-  const sv=s.supervisor||{};
-  const phase=sv.phase||'unknown';
+  const wf=s.workflow||{};
+  const phase=wf.phase||'unknown';
   let cls='b-mut';
-  if(['supervising','monitoring','ready'].includes(phase))cls='b-ok';
-  if(['retry_wait','report_review'].includes(phase))cls='b-warn';
-  if(['needs_attention','paused'].includes(phase))cls='b-bad';
+  if(['launching','checking','waiting'].includes(phase))cls='b-ok';
+  if(['ready_for_review','stopping'].includes(phase))cls='b-warn';
+  if(['needs_attention','failed','stalled','timed_out','unavailable'].includes(phase))cls='b-bad';
   pill($('#statePill'),phase,cls);
   const jobsel=$('#jobsel');
   jobsel.innerHTML='';
@@ -681,16 +605,14 @@ function render(s){
     sel.dataset.active=s.active_program;
   }
   if(!selTouched)sel.value=s.active_program;
-  $('#sv-phase').textContent=phase;
-  $('#sv-turns').textContent=(sv.turns??'—')+' / '+(sv.failures??'—');
-  $('#sv-next').textContent=fmtNext(sv.next_tick);
-  const svc=s.service||{};
-  $('#sv-svc').innerHTML='<span class="dot" style="background:'+(svc.loaded?'var(--ok)':'var(--mut)')+'"></span>'+(svc.loaded?'loaded':'not loaded');
-  $('#sv-upd').textContent=sv.updated_at?sv.updated_at.replace('T',' ').slice(0,19):'—';
-  const tn=s.turn;
-  $('#sv-turn').textContent=tn?(tn.name.replace('turn-','#')+' · '+tn.tools.length+' tools'+(tn.errors?(' · '+tn.errors+' err'):'')):'—';
-  $('#sv-reason').textContent=sv.reason?('⚠ '+sv.reason):'';
-  $('#sv-sum').textContent=sv.last_summary||'';
+  $('#wf-phase').textContent=phase;
+  $('#wf-id').textContent=wf.workflow_id||'—';
+  $('#wf-thread').textContent=wf.thread_id||'—';
+  $('#wf-run').textContent=wf.run_id||'—';
+  const worker=s.worker||{};
+  $('#wf-worker').textContent=worker.loaded?'loaded':'not loaded (or running in a terminal)';
+  $('#wf-reason').textContent=(wf.reason||'')+(wf.stop_confirmed===false?' Stop not confirmed.':'');
+  $('#sv-sum').textContent=(wf.reports||[]).join(String.fromCharCode(10));
   // containers
   const tb=$('#ps');const c=s.compose||{};
   if(c.error){tb.innerHTML='<tr><td colspan=3 class="muted">'+esc(c.error)+'</td></tr>';}
@@ -725,7 +647,7 @@ function render(s){
   // disable action buttons while a job runs
   const busy=s.job&&s.job.status==='running';
   document.querySelectorAll('button[data-act]').forEach(b=>{
-    if(['pause','resume','service_stop'].includes(b.dataset.act))return;b.disabled=busy;});
+    if(b.dataset.act==='stop')return;b.disabled=busy;});
   $('#btnConfigure').disabled=busy;
 }
 let timer=null;
