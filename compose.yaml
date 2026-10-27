@@ -112,7 +112,7 @@ services:
     command: [nginx, -c, /etc/nginx/host-conf/sandbox-relay.conf, -g, daemon off;]
     networks: [control, labnet]
     # No depends_on: in live mode the `sandbox` DNS name is an alias on
-    # sandbox-live (targetnet profile); restart-tolerates early DNS misses.
+    # sandbox-live (live profile). The relay resolves it at request time.
     mem_limit: 64m
     restart: unless-stopped
     logging: *logging
