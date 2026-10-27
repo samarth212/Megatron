@@ -13,7 +13,8 @@ def patch(path):
         raise RuntimeError('Coordinator startup hook location is ambiguous')
     source = source.replace(anchor,
         '    from decepticon.middleware.fixed_investigation import FixedInvestigationMiddleware\n'
-        '    middleware = [*middleware, FixedInvestigationMiddleware(backend)]\n\n' + anchor)
+        '    from decepticon.middleware.planning_progress import PlanningProgressMiddleware\n'
+        '    middleware = [*middleware, FixedInvestigationMiddleware(backend), PlanningProgressMiddleware()]\n\n' + anchor)
     path.write_text(source)
 
 
