@@ -18,6 +18,14 @@ This removes the initial planning loop, not all later model-driven coordination.
 Rebuild the runtime image (`make test-runtime` or `make build`) before starting a
 new job; already-running containers retain their existing runtime.
 
+The coordinator stops with `PLANNING_STALLED` after eight planning tool calls
+without a successful specialist handoff or new/changed nonempty evidence under
+`evidence/`, `recon/`, `findings/` or `report/`. The counter survives checkpoints.
+Plan revisions, objective status edits, logs and rejected dispatches do not reset
+it. Saved file changes indicate activity, not verified vulnerability truth.
+The failure reason appears in the Temporal result and panel; a local
+`plan/progress-cutoff.json` records the cutoff without model output or secrets.
+
 ## Setup
 
 Requires Python 3.10+, Docker Compose, and the [Temporal CLI](https://docs.temporal.io/cli).

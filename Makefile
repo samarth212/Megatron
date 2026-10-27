@@ -19,7 +19,7 @@ pull:
 build:
 	test "$$(git -C .local/upstream/decepticon rev-parse HEAD)" = "$(PIN)"
 	$(DOCKER) build -t bug-bounty-langgraph:409ac92 -f .local/upstream/decepticon/containers/langgraph.Dockerfile .local/upstream/decepticon
-	$(DOCKER) build -t megatron-langgraph:409ac92-guards2 -f deployment/runtime.Dockerfile deployment
+	$(DOCKER) build -t megatron-langgraph:409ac92-guards3 -f deployment/runtime.Dockerfile deployment
 	$(DOCKER) build -t bug-bounty-litellm:409ac92 -f .local/upstream/decepticon/containers/litellm.Dockerfile .local/upstream/decepticon
 	$(DOCKER) build -t bug-bounty-sandbox:409ac92 -f .local/upstream/decepticon/containers/sandbox.Dockerfile .local/upstream/decepticon
 	$(DOCKER) build -t bug-bounty-sandbox-local:409ac92 -f deployment/sandbox.Dockerfile deployment
@@ -48,9 +48,9 @@ panel:
 
 # No target access, model requests, or provider configuration required.
 test-runtime:
-	$(DOCKER) build --network none -t megatron-langgraph:409ac92-guards2 -f deployment/runtime.Dockerfile deployment
-	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" -v "$(CURDIR)/scripts:/repo/scripts:ro" megatron-langgraph:409ac92-guards2 python -m unittest discover -s /tests -v
-	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -v "$(CURDIR)/adapter:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:409ac92-guards2 python -m unittest discover -s /tests -p test_adapters.py -v
+	$(DOCKER) build --network none -t megatron-langgraph:409ac92-guards3 -f deployment/runtime.Dockerfile deployment
+	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" -v "$(CURDIR)/scripts:/repo/scripts:ro" megatron-langgraph:409ac92-guards3 python -m unittest discover -s /tests -v
+	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -v "$(CURDIR)/adapter:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:409ac92-guards3 python -m unittest discover -s /tests -p test_adapters.py -v
 
 TEMPORAL_PYTHON ?= .local/temporal-venv/bin/python
 .PHONY: temporal-worker temporal-start temporal-result temporal-status temporal-stop test-temporal
