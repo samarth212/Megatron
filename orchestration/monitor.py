@@ -80,6 +80,24 @@ class Monitor:
             if digest!=record.get('scope_digest'): raise MonitorBlocked('Job scope changed after launch')
         return job
 
+    @staticmethod
+    def _failure_reason(job, handles):
+        marker = job.workspace / 'plan/progress-cutoff.json'
+        try:
+            if (marker.is_symlink() or not marker.resolve().is_relative_to(job.workspace.resolve())
+                    or marker.stat().st_size > 4096):
+                return None
+            record = json.loads(marker.read_text())
+            count, limit = record.get('planning_calls'), record.get('limit')
+            if (record.get('code') != 'planning_stalled' or record.get('engagement_name') != job.engagement
+                    or record.get('thread_id') != handles.thread_id
+                    or type(count) is not int or type(limit) is not int or not 1 <= limit <= count <= 128):
+                return None
+            return (f'Planning cutoff: stopped after {count} planning calls without a successful '
+                    'specialist dispatch or new saved evidence')
+        except (OSError, ValueError, AttributeError):
+            return None
+
     def poll(self, handles):
         try:
             job=self._validate(handles)
@@ -98,7 +116,8 @@ class Monitor:
                 if not isinstance(progress,str) or not re.fullmatch('[0-9a-f]{64}',progress):
                     raise MonitorBlocked('Invalid progress fingerprint')
                 done=saved_completion(job.root,job.workspace) if status=='success' else None
-                return RunSnapshot(status,progress,done['reports'] if done else [],done['verified'] if done else [])
+                reason=self._failure_reason(job,handles) if status=='error' else None
+                return RunSnapshot(status,progress,done['reports'] if done else [],done['verified'] if done else [],reason)
         except (MonitorBlocked,): raise
         except BlockingIOError:
             raise MonitorBlocked('This job already has an active controller') from None

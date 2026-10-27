@@ -37,6 +37,7 @@ class RunSnapshot:
     progress: str
     reports: list[str] = field(default_factory=list)
     findings: list[str] = field(default_factory=list)
+    failure_reason: str | None = None
 
 
 @dataclass(frozen=True)

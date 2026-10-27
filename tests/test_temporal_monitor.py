@@ -100,6 +100,21 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(MonitorUnavailable) as caught:self.monitor.poll(self.handles)
         self.assertNotIn('secret-provider-value',str(caught.exception));self.assertEqual(self.stops,[])
 
+    def test_planning_cutoff_reason_is_sanitized_and_bound_to_saved_thread(self):
+        marker=self.a.workspace/'plan/progress-cutoff.json'
+        record={'code':'planning_stalled','engagement_name':self.a.engagement,
+            'thread_id':self.handles.thread_id,'planning_calls':8,'limit':8,
+            'model_output':'secret-provider-value'}
+        jobs.atomic_json(marker,record)
+        self.assertIsNone(self.monitor.poll(self.handles).failure_reason)
+        self.response['status']='error'
+        reason=self.monitor.poll(self.handles).failure_reason
+        self.assertIn('Planning cutoff: stopped after 8',reason)
+        self.assertNotIn('secret-provider-value',reason)
+        for key,value in [('thread_id','foreign'),('planning_calls','private-value'),('limit',0)]:
+            jobs.atomic_json(marker,{**record,key:value})
+            self.assertIsNone(self.monitor.poll(self.handles).failure_reason)
+
     def test_stop_is_not_confirmed_while_saved_run_is_still_active(self):
         self.monitor.interrupt=lambda job,handles:{'run_id':handles.run_id,'status':'running'}
         self.assertFalse(self.monitor.stop(self.handles).stopped)

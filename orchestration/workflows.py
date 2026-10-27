@@ -109,7 +109,7 @@ class RunEngagement:
                 return self._result('needs_attention','Run finished without a saved report and verified finding markers')
             if snapshot.status in ('error','timeout','interrupted'):
                 return self._result('failed' if snapshot.status=='error' else snapshot.status,
-                    'Decepticon run ended with status '+snapshot.status,stop_confirmed=True)
+                    snapshot.failure_reason or 'Decepticon run ended with status '+snapshot.status,stop_confirmed=True)
             if snapshot.status not in ('pending','running'):
                 return await self._stop('needs_attention','Unrecognized Decepticon run status')
             if snapshot.progress!=fingerprint:
