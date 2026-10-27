@@ -4,5 +4,8 @@ RUN python /opt/megatron/patch_budget.py /app/packages/decepticon/decepticon/mid
 COPY runtime/patch_roe.py /opt/megatron/patch_roe.py
 COPY runtime/shared_limits.py /app/packages/decepticon/decepticon/middleware/shared_limits.py
 RUN python /opt/megatron/patch_roe.py /app/packages/decepticon/decepticon/middleware/roe.py
+COPY runtime/fixed_investigation.py /app/packages/decepticon/decepticon/middleware/fixed_investigation.py
+COPY runtime/patch_investigation.py /opt/megatron/patch_investigation.py
+RUN python /opt/megatron/patch_investigation.py /app/packages/decepticon/decepticon/agents/standard/decepticon.py
 # The checkpoint volume is private to each job and shared by its workers.
 ENV MEGATRON_LIMITS_DIR=/app/.langgraph_api/tool-limits
