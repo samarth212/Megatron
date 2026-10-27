@@ -9,6 +9,15 @@ panel / CLI → Temporal workflow → Decepticon → saved reports for human rev
 
 OpenCode is no longer required. Nothing submits reports automatically.
 
+Fresh bug-bounty v2 jobs start with one application-created investigation objective.
+The runtime records the supplied scope and dispatches the `exploit` investigator
+through the existing OPPLAN gate before the coordinator's first model call.
+The first handoff is checkpointed; existing plans are preserved. The coordinator
+still handles subsequent result acceptance, independent verification and reporting.
+This removes the initial planning loop, not all later model-driven coordination.
+Rebuild the runtime image (`make test-runtime` or `make build`) before starting a
+new job; already-running containers retain their existing runtime.
+
 ## Setup
 
 Requires Python 3.10+, Docker Compose, and the [Temporal CLI](https://docs.temporal.io/cli).
