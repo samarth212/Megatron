@@ -81,7 +81,7 @@ class FixedPipelineTests(unittest.TestCase):
     setUp = fixture.FixedHandoffTests.setUp
     handoff = fixture.FixedHandoffTests.handoff
 
-    def pipeline(self):
+    def pipeline(self, fast=False):
         self.handoff()
         verifier = next(row for row in self.state['objectives'] if row['workflow_stage'] == 'verify')
         reporter = next(row for row in self.state['objectives'] if row['workflow_stage'] == 'report')
@@ -169,6 +169,25 @@ class FixedPipelineTests(unittest.TestCase):
             ('review_search', {'request': {'plan_revision': 7, 'next_objective_id': None, 'rationale': 'All scripted fixture objectives are reconciled.'}}),
             ('finalize_search', {'request': {'disposition': 'goal_met', 'plan_revision': 7, 'reason': 'Synthetic fixture gates passed; no live finding claimed.'}}),
         ]
+        if fast:
+            reduced = []
+            inspected = set()
+            for name, original in steps:
+                args = deepcopy(original)
+                if name == 'update_objective' and args.get('status') == 'in-progress':
+                    continue
+                if name == 'get_objective':
+                    if args['objective_id'] in inspected:
+                        continue
+                    inspected.add(args['objective_id'])
+                if name in ('review_search', 'finalize_search'):
+                    args['request'].pop('plan_revision')
+                if name == 'task':
+                    args.pop('plan_revision')
+                if name == 'update_objective':
+                    args['evidence_refs'] = [candidate.current_path] if args['objective_id'] == verifier['id'] else []
+                reduced.append((name, args))
+            steps = reduced
         model = PipelineModel(steps=steps, candidate_id=str(candidate.document_uuid))
         subagents = SubAgentMiddleware(backend=self.backend, subagents=[
             CompiledSubAgent(name='finding_verifier', description='Synthetic verifier', runnable=RunnableLambda(independent_verifier)),
@@ -178,8 +197,8 @@ class FixedPipelineTests(unittest.TestCase):
             SearchRuntimeMiddleware(self.backend), self.guard, PlanningProgressMiddleware()], checkpointer=InMemorySaver())
         return graph, model, actors
 
-    def run_pipeline(self, asynchronous):
-        graph, model, actors = self.pipeline()
+    def run_pipeline(self, asynchronous, fast=False):
+        graph, model, actors = self.pipeline(fast)
         config = {'configurable': {'thread_id': 'pipeline-thread', 'search_run_id': 'pipeline-run',
             'research_scope_digest': 'a' * 64}, 'recursion_limit': 250}
         payload = {'messages': [HumanMessage(content='Run the scripted offline fixture pipeline.') ]}
@@ -209,3 +228,9 @@ class FixedPipelineTests(unittest.TestCase):
 
     def test_async_native_verification_reporting_and_final_receipt(self):
         self.run_pipeline(True)
+
+    def test_sync_server_owned_revisions_transitions_and_artifact_paths(self):
+        self.run_pipeline(False, fast=True)
+
+    def test_async_server_owned_revisions_transitions_and_artifact_paths(self):
+        self.run_pipeline(True, fast=True)
