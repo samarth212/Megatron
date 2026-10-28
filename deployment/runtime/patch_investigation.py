@@ -14,7 +14,8 @@ def patch(path):
     source = source.replace(anchor,
         '    from decepticon.middleware.fixed_investigation import FixedInvestigationMiddleware\n'
         '    from decepticon.middleware.planning_progress import PlanningProgressMiddleware\n'
-        '    middleware = [*middleware, FixedInvestigationMiddleware(backend), PlanningProgressMiddleware()]\n\n' + anchor)
+        '    from decepticon.middleware.fixed_handoff import FixedHandoffMiddleware\n'
+        '    middleware = [*middleware, FixedInvestigationMiddleware(backend), FixedHandoffMiddleware(backend), PlanningProgressMiddleware()]\n\n' + anchor)
     path.write_text(source)
 
 
