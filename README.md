@@ -9,6 +9,12 @@ panel / CLI → Temporal workflow → Decepticon → saved reports for human rev
 
 OpenCode is no longer required. Nothing submits reports automatically.
 
+Agent/runtime changes live in the sibling user-owned fork at `../Decepticon`
+(`https://github.com/samarth212/Decepticon`), currently on the local task branch
+`fix/megatron-local-runtime`. Megatron owns the dashboard, jobs and launch adapter;
+it does not copy or rewrite Decepticon middleware during a build. The remaining
+unregistered-candidate handoff gap is native fork work, not solved by this migration.
+
 Fresh bug-bounty v2 jobs start with one application-created investigation objective.
 The runtime records the supplied scope and dispatches the `exploit` investigator
 through the existing OPPLAN gate before the coordinator's first model call.
@@ -55,25 +61,36 @@ The failure reason appears in the Temporal result and panel; a local
 ## Setup
 
 Requires Python 3.10+, Docker Compose, and the [Temporal CLI](https://docs.temporal.io/cli).
-The optional background worker service uses macOS launchd. Pins: Temporal Python
-SDK `1.34.0` and Decepticon `409ac92c0c3ee297cc74fbe0e5fdbe259168f42e`.
+The optional background worker service uses macOS launchd. Temporal Python SDK
+is pinned to `1.34.0`. Decepticon is built from the exact committed revision of
+`../Decepticon`, recorded in `.local/decepticon-source.json` and image labels.
+Preflight rejects missing/wrong fork checkouts, dirty source, stale builds and
+containers without the expected fork revision and native runtime contract.
 
 ```sh
-mkdir -p .local/upstream .local/secrets
+mkdir -p .local/secrets
 chmod 700 .local/secrets
-git clone https://github.com/BitterSecurity/Decepticon.git .local/upstream/decepticon
-git -C .local/upstream/decepticon checkout --detach 409ac92c0c3ee297cc74fbe0e5fdbe259168f42e
+git -C ../Decepticon remote get-url origin
+python3 scripts/fork_source.py show
 python3 -m venv .local/temporal-venv
 .local/temporal-venv/bin/python -m pip install -r requirements-temporal.txt
 ```
 
 Write `.local/secrets/provider.json` with `base_url`, `api_key`, and `model`.
 Keep credentials local. New jobs snapshot these settings separately.
-With Docker running, build and pull the pinned images once:
+The sibling checkout must contain the native Megatron integration; these local
+changes have not been pushed or released. Commit fork changes before building.
+With Docker running, build all Decepticon images from that fork and pull external
+infrastructure images:
 
 ```sh
 make build pull
 ```
+
+After fork changes, commit and rebuild before creating a fresh job. Running
+containers do not hot-reload source. Old `.local/upstream` checkouts and guard
+images are retained only for rollback and are never a build/runtime fallback.
+The rollback tag before this migration is `checkpoint/pre-local-fork-20261028`.
 
 Start Temporal with persistent local history in one terminal:
 
