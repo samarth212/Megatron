@@ -104,7 +104,11 @@ class Monitor:
             with jobs.lock(job,'controller',blocking=False):
                 # Validate under the same lock used by reconfiguration.
                 self._validate(handles)
-                response=self.fetch(job,handles)
+            # A slow SDK/Docker read must not hold the launch/configuration lock
+            # across Temporal retries or prevent cancellation of the exact run.
+            response=self.fetch(job,handles)
+            with jobs.lock(job,'controller',blocking=False):
+                self._validate(handles)
                 status=response.get('status')
                 if response.get('run_id')!=handles.run_id or response.get('latest_run_id')!=handles.run_id:
                     raise MonitorBlocked('Saved run was replaced; manual review required')
@@ -120,7 +124,7 @@ class Monitor:
                 return RunSnapshot(status,progress,done['reports'] if done else [],done['verified'] if done else [],reason)
         except (MonitorBlocked,): raise
         except BlockingIOError:
-            raise MonitorBlocked('This job already has an active controller') from None
+            raise MonitorUnavailable('Job controller is busy; retry observation') from None
         except Exception:
             raise MonitorUnavailable('Cannot read the saved run; no launch or resume was attempted') from None
 
@@ -128,11 +132,11 @@ class Monitor:
         try:
             # Stopping remains allowed after scope edits; handles must still match.
             job=self._validate(handles,scope=False)
-            with jobs.lock(job,'controller',blocking=False):
-                self._validate(handles,scope=False)
-                response=self.interrupt(job,handles)
-                if response.get('run_id')!=handles.run_id: raise MonitorBlocked('Stop returned a different run')
-                return StopResult(response.get('status') in TERMINAL)
+            # Cancellation addresses immutable saved thread/run IDs. It must
+            # remain available even while another controller or poll is stuck.
+            response=self.interrupt(job,handles)
+            if response.get('run_id')!=handles.run_id: raise MonitorBlocked('Stop returned a different run')
+            return StopResult(response.get('status') in TERMINAL)
         except MonitorBlocked: raise
         except BlockingIOError:
             raise MonitorBlocked('This job already has an active controller') from None

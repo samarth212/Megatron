@@ -88,11 +88,22 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(MonitorBlocked): self.monitor.stop(other)
         self.assertEqual(self.calls,[]);self.assertEqual(self.stops,[])
 
-    def test_controller_lock_blocks_poll_and_stop(self):
+    def test_busy_controller_retries_poll_but_does_not_block_exact_run_stop(self):
         with jobs.lock(self.a,'controller'):
-            with self.assertRaises(MonitorBlocked):self.monitor.poll(self.handles)
-            with self.assertRaises(MonitorBlocked):self.monitor.stop(self.handles)
-        self.assertEqual(self.calls,[]);self.assertEqual(self.stops,[])
+            with self.assertRaises(MonitorUnavailable):self.monitor.poll(self.handles)
+            self.assertTrue(self.monitor.stop(self.handles).stopped)
+        self.assertEqual(self.calls,[])
+        self.assertEqual(self.stops,[(self.a.id,self.handles.run_id)])
+
+    def test_network_poll_does_not_hold_controller_and_revalidates_scope(self):
+        def fetch(job,handles):
+            with jobs.lock(job,'controller',blocking=False):
+                jobs.atomic_json(job.workspace/'plan/roe.json',{'changed':True})
+            self.assertTrue(self.monitor.stop(handles).stopped)
+            return dict(self.response)
+        self.monitor.fetch=fetch
+        with self.assertRaisesRegex(MonitorBlocked,'scope changed'):
+            self.monitor.poll(self.handles)
 
     def test_read_outage_is_sanitized_and_never_relaunches(self):
         def fail(*_):raise TimeoutError('secret-provider-value')
