@@ -17,7 +17,7 @@ DOCKER=shutil.which('docker') or '/usr/local/bin/docker'
 def main():
     text=(ROOT/'compose.yaml').read_text()
     images=re.findall(r'image:\s*(\S+)', text)
-    external=sorted({i for i in images if not i.startswith('bug-bounty-')})
+    external=sorted({i for i in images if '@sha256:' in i})
     for image in external:
         print('pull', image)
         subprocess.run([DOCKER,'pull',image],check=True)

@@ -5,7 +5,6 @@ PROGRAM ?=
 JOB_ARG = $(if $(JOB),--job $(JOB))
 PROGRAM_ARG = $(if $(PROGRAM),--program $(PROGRAM))
 COMPOSE = $(PYTHON) scripts/stack.py $(JOB_ARG)
-PIN = 409ac92c0c3ee297cc74fbe0e5fdbe259168f42e
 
 .PHONY: configure build pull up preflight provider-check approve run result status stack-stop test test-runtime stop wordlists panel
 wordlists:
@@ -17,12 +16,7 @@ configure:
 pull:
 	$(PYTHON) scripts/pull_base_images.py
 build:
-	test "$$(git -C .local/upstream/decepticon rev-parse HEAD)" = "$(PIN)"
-	$(DOCKER) build -t bug-bounty-langgraph:409ac92 -f .local/upstream/decepticon/containers/langgraph.Dockerfile .local/upstream/decepticon
-	$(DOCKER) build -t megatron-langgraph:409ac92-guards6 -f deployment/runtime.Dockerfile deployment
-	$(DOCKER) build -t bug-bounty-litellm:409ac92 -f .local/upstream/decepticon/containers/litellm.Dockerfile .local/upstream/decepticon
-	$(DOCKER) build -t bug-bounty-sandbox:409ac92 -f .local/upstream/decepticon/containers/sandbox.Dockerfile .local/upstream/decepticon
-	$(DOCKER) build -t bug-bounty-sandbox-local:409ac92 -f deployment/sandbox.Dockerfile deployment
+	$(PYTHON) scripts/fork_source.py build
 up:
 	$(COMPOSE) up -d --no-build --pull never --remove-orphans
 preflight:
@@ -48,9 +42,9 @@ panel:
 
 # No target access, model requests, or provider configuration required.
 test-runtime:
-	$(DOCKER) build --network none -t megatron-langgraph:409ac92-guards6 -f deployment/runtime.Dockerfile deployment
-	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" -v "$(CURDIR)/scripts:/repo/scripts:ro" megatron-langgraph:409ac92-guards6 python -m unittest discover -s /tests -v
-	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -v "$(CURDIR)/adapter:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:409ac92-guards6 python -m unittest discover -s /tests -p test_adapters.py -v
+	$(PYTHON) scripts/fork_source.py build --runtime-only
+	$(DOCKER) run --rm --network none --memory 768m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" -v "$(CURDIR)/scripts:/repo/scripts:ro" megatron-langgraph:local-fork python -m unittest discover -s /tests -v
+	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -v "$(CURDIR)/adapter:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:local-fork python -m unittest discover -s /tests -p test_adapters.py -v
 
 TEMPORAL_PYTHON ?= .local/temporal-venv/bin/python
 .PHONY: temporal-worker temporal-start temporal-result temporal-status temporal-stop test-temporal

@@ -16,6 +16,7 @@ import sys
 import datetime as dt
 
 import jobs
+from fork_source import verify_runtime
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOCKER = shutil.which('docker') or '/usr/local/bin/docker'
@@ -59,10 +60,11 @@ def check(job=None):
     net = json.loads(docker('network', 'inspect', f'{project}_labnet'))[0]
     assert net['Internal'], 'Lab network has external routing'
     checks = {'authorization_digest': True, 'internal_network': True, 'program': job.program, 'job_id': job.id, 'profile': mode}
-    for service in [sandbox_service, 'langgraph']:
+    for service in [sandbox_service, 'langgraph', 'litellm']:
         info = json.loads(docker('inspect', f'{project}-{service}-1'))[0]
         if not info['State']['Running']:
             raise RuntimeError(f'{service} not running')
+        checks['decepticon_source'] = verify_runtime(ROOT, info)
         networks = set(info['NetworkSettings']['Networks'])
         if service == sandbox_service:
             if mode == 'lab':
@@ -92,6 +94,10 @@ def check(job=None):
     source = """import json,urllib.request
 from pathlib import Path
 from decepticon.authorization import validate_operator_roe
+from decepticon.integrations.megatron import RUNTIME_CONTRACT
+import os
+assert RUNTIME_CONTRACT == 'megatron-local-v1'
+assert os.environ.get('DECEPTICON_MEGATRON_RUNTIME') == '1'
 from decepticon_core.types.roe import MachineEnforcement
 from decepticon.middleware.egress import compile_egress_policy
 p=Path('/workspace/plan/roe.json').read_bytes(); validate_operator_roe(p)

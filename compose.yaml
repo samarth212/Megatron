@@ -3,7 +3,7 @@ x-logging: &logging
   driver: json-file
   options: {max-size: '10m', max-file: '3'}
 x-sandbox-base: &sandbox-base
-  image: bug-bounty-sandbox-local:409ac92
+  image: megatron-sandbox:local-fork
   environment: &sandbox-env
     SANDBOX_DAEMON: '1'
     NEO4J_URI: bolt://neo4j:7687
@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
     logging: *logging
   litellm:
-    image: bug-bounty-litellm:409ac92
+    image: megatron-litellm:local-fork
     env_file: ${BB_STACK_ENV:-.local/secrets/stack.env}
     environment:
       DATABASE_URL: postgresql://decepticon:${POSTGRES_PASSWORD}@postgres:5432/litellm
@@ -128,7 +128,7 @@ services:
     restart: unless-stopped
     logging: *logging
   langgraph:
-    image: megatron-langgraph:409ac92-guards6
+    image: megatron-langgraph:local-fork
     command: [langgraph, dev, --host, 0.0.0.0, --port, '2024', --no-browser, --n-jobs-per-worker, '4', --allow-blocking]
     env_file: ${BB_STACK_ENV:-.local/secrets/stack.env}
     environment:

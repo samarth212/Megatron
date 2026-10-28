@@ -1,4 +1,4 @@
-FROM bug-bounty-sandbox:409ac92
+FROM megatron-sandbox-base:local-fork
 # Capability layer for the hunting rig. Upstream Decepticon source stays
 # unchanged; this layer adds recon/fuzz/verify tooling the agent can drive.
 #

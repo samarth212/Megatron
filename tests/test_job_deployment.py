@@ -22,6 +22,9 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 class DeploymentIsolationTests(unittest.TestCase):
     def setUp(self):
+        source_check = patch.object(preflight, 'verify_runtime', return_value={'revision':'fixture'})
+        source_check.start()
+        self.addCleanup(source_check.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -66,7 +69,7 @@ class DeploymentIsolationTests(unittest.TestCase):
                 self.assertEqual(args[-1], self.a.project + '_labnet')
                 return '[{"Internal":true}]'
             service = args[-1].removeprefix(self.a.project + '-').removesuffix('-1')
-            self.assertIn(service, ['sandbox','langgraph'])
+            self.assertIn(service, ['sandbox','langgraph','litellm'])
             return self.inspect(self.a, service)
         result = types.SimpleNamespace(stdout='{"applied":true,"enforce":true}\n', returncode=0)
         with patch.object(preflight, 'docker', side_effect=docker), patch.object(preflight.subprocess, 'run', return_value=result) as commands:
