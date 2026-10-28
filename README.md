@@ -15,15 +15,23 @@ through the existing OPPLAN gate before the coordinator's first model call.
 The first handoff is checkpointed; existing plans are preserved. The coordinator
 still handles subsequent result acceptance, independent verification and reporting.
 This removes the initial planning loop, not all later model-driven coordination.
-Once that investigation is completed with a committed, published candidate in its
-evidence references, code appends verifier/reporter objectives for the canonical
-finding UUID and file. Existing objectives, evidence references and facts are
-preserved. Stable IDs prevent duplicate handoffs after checkpoint recovery.
+Once that investigation is completed, code binds newly committed, published
+findings in this private job's registry by UUID and appends verifier/reporter
+objectives. Artifacts present before investigation are excluded. The workflow's
+checkpointed IDs survive edits to progress notes, and candidate JSON filenames
+need not match the registry's canonical Markdown filename. Existing objectives,
+evidence references and facts are preserved. Stable IDs prevent duplicate handoffs
+after checkpoint recovery.
 For this fixed handoff, the model receives status/review/task tools rather than
 `commit_opplan`; it does not rebuild the completed plan. Native `review_search`,
 dispatch, independent-verdict and reporting gates still apply. The coordinator
 accepts results and produces the aggregate assessment; no finding is automatically
 marked verified and no report is submitted externally.
+Full-plan replacement is also rejected at the tool boundary during this handoff.
+The panel and completion checker accept Decepticon's quoted status frontmatter.
+Offline runtime tests exercise the complete native verification, reporter import,
+assessment publication and finalization receipt using scripted actors and proof
+responses. These tests do not establish GLM reasoning quality or live completion.
 Rebuild the runtime image (`make test-runtime` or `make build`) before starting a
 new job; already-running containers retain their existing runtime.
 
