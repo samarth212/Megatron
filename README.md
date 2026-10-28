@@ -32,6 +32,15 @@ The panel and completion checker accept Decepticon's quoted status frontmatter.
 Offline runtime tests exercise the complete native verification, reporter import,
 assessment publication and finalization receipt using scripted actors and proof
 responses. These tests do not establish GLM reasoning quality or live completion.
+
+The runtime binds current revisions for task dispatch, review and finalization.
+For managed objectives, a successful worker return can be accepted directly from
+pending to completed; ordinary/skipped/failed work still uses the normal transition
+rules. Required stage artifact paths come from the pinned workflow and are checked
+on disk. Completion outcomes are enum-typed. A verifier cannot commit `verified`
+without explicit, nonempty saved evidence references and native hashes. Invalid
+verification metadata returns a repair error and restores the prior canonical
+verdict while retaining the raw proof files; repair does not require new target traffic.
 Rebuild the runtime image (`make test-runtime` or `make build`) before starting a
 new job; already-running containers retain their existing runtime.
 
@@ -88,6 +97,17 @@ make run JOB=lab-one
 make status JOB=lab-one
 make result JOB=lab-one
 ```
+
+Monitoring limits can be supplied explicitly, for example a 25-minute cap:
+
+```sh
+make run JOB=lab-one RUN_ARGS="--max-seconds 1500 --stall-seconds 240 --poll-seconds 10"
+```
+
+These flags do not extend the approved scope, testing window, gateway deadline,
+model-request allowance or donor-read cap. Those limits must independently permit
+the requested run. Existing submitted jobs are unchanged; use a fresh job for a
+new runtime/configuration. CLI defaults remain unchanged when flags are omitted.
 
 `run` submits a job and returns immediately. `result` waits for its outcome and
 saved report paths. Starting an existing job again returns its existing workflow;

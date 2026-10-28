@@ -128,7 +128,7 @@ services:
     restart: unless-stopped
     logging: *logging
   langgraph:
-    image: megatron-langgraph:409ac92-guards5
+    image: megatron-langgraph:409ac92-guards6
     command: [langgraph, dev, --host, 0.0.0.0, --port, '2024', --no-browser, --n-jobs-per-worker, '4', --allow-blocking]
     env_file: ${BB_STACK_ENV:-.local/secrets/stack.env}
     environment:
