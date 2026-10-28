@@ -1,6 +1,7 @@
 """Dispatch the first bounded investigation without a coordinator model call."""
+import json
 from typing import Annotated, NotRequired
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid5
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware, hook_config
@@ -19,8 +20,14 @@ from decepticon_core.types.engagement import Objective
 SEED_NOTE = 'megatron:fixed-first-investigation:v1'
 
 
+def investigation_id(engagement):
+    return str(uuid5(NAMESPACE_URL, 'megatron:fixed-investigation:' + engagement))
+
+
 class FixedInvestigationState(AgentState):
     fixed_investigation_dispatched: Annotated[NotRequired[bool], OmitFromInput]
+    fixed_investigation_id: Annotated[NotRequired[str], OmitFromInput]
+    fixed_prior_artifact_ids: Annotated[NotRequired[list[str]], OmitFromInput]
 
 
 class FixedInvestigationMiddleware(AgentMiddleware):
@@ -40,7 +47,8 @@ class FixedInvestigationMiddleware(AgentMiddleware):
         if (snapshot.id, snapshot.version) != ('bug-bounty', '2'):
             return None
         rows = state.get('objectives') or []
-        seeded = [row for row in rows if row.get('notes') == SEED_NOTE]
+        seeded = [row for row in rows if row['id'] == state.get('fixed_investigation_id')
+                  or row['id'] == investigation_id(state.get('engagement_name', ''))]
         # Never replace an existing operator/model plan or replay an old run.
         if rows and not seeded:
             return None
@@ -66,14 +74,15 @@ class FixedInvestigationMiddleware(AgentMiddleware):
             error = _write_text_to_backend(backend, scope_path, scope)
             if error:
                 raise RuntimeError('Could not save the supplied program scope')
-            scope_id, investigation_id = str(uuid4()), str(uuid4())
+            scope_id = str(uuid5(NAMESPACE_URL, 'megatron:fixed-scope:' + name))
+            investigation = investigation_id(name)
             objectives = [
                 Objective(id=scope_id, phase='recon', workflow_stage='scope',
                     title='Record operator-provided scope', description='Copy the approved scope without expanding it.',
                     acceptance_criteria=['Operator scope is recorded verbatim.'], priority=1,
                     status='completed', owner='decepticon', evidence_refs=[scope_path],
                     outcome='objective-met'),
-                Objective(id=investigation_id, phase='initial-access', workflow_stage='validate',
+                Objective(id=investigation, phase='initial-access', workflow_stage='validate',
                     title='Investigate the approved application scope',
                     description='Perform one bounded investigation under the supplied scope and RoE.',
                     acceptance_criteria=[
@@ -119,6 +128,8 @@ class FixedInvestigationMiddleware(AgentMiddleware):
         return {
             'objectives': rows, 'plan_revision': revision,
             'fixed_investigation_dispatched': True,
+            'fixed_investigation_id': objective['id'],
+            'fixed_prior_artifact_ids': list(json.loads(state.get('artifact_registry') or '{}').get('artifacts', {})),
             'messages': [AIMessage(content='', id='megatron-first-' + objective['id'], tool_calls=[{
                 'name': 'task', 'id': 'megatron-task-' + objective['id'], 'type': 'tool_call',
                 'args': {'description': description, 'subagent_type': 'exploit',

@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from deepagents.backends.filesystem import FilesystemBackend
 from deepagents.middleware.subagents import CompiledSubAgent, SubAgentMiddleware
@@ -72,7 +73,7 @@ class FixedHandoffTests(unittest.TestCase):
         self.state.update(FixedInvestigationMiddleware(self.backend).before_model(self.state, None))
         self.state['messages'] = [HumanMessage(content='Synthetic investigation complete; no live finding.')]
         registry = create(ArtifactRegistry(), ArtifactDraft(kind='finding', title='Synthetic candidate',
-            slug='synthetic-candidate', severity='low', body='Fixture only; never a real vulnerability.',
+            slug='synthetic-candidate', severity='high', body='Fixture only; never a real vulnerability.',
             metadata={'verification_status': 'unverified', 'report_status': 'draft'}), 'fixture-create')
         candidate = next(iter(registry.artifacts.values()))
         registry = commit(registry, CommitRequest(document_uuid=candidate.document_uuid,
@@ -82,9 +83,10 @@ class FixedHandoffTests(unittest.TestCase):
         self.candidate = next(iter(registry.artifacts.values()))
         self.state['artifact_registry'] = registry.model_dump_json()
         (self.workspace / 'findings/info_observations-and-negative-results.md').write_text('Synthetic controls only.')
+        (self.workspace / 'findings/candidate.json').write_text('{"test_fixture":true}')
         self.source = next(row for row in self.state['objectives'] if row['workflow_stage'] == 'validate')
-        self.source.update(status='completed', outcome='finding', evidence_refs=[
-            '/workspace/' + self.candidate.current_path, '/workspace/findings/info_observations-and-negative-results.md'])
+        self.source.update(status='completed', outcome='finding', notes='Investigation complete; native status update replaced the startup notes.',
+            evidence_refs=['/workspace/findings/candidate.json', '/workspace/findings/info_observations-and-negative-results.md'])
         self.state['plan_revision'] = 2
         error = _persist_opplan_to_backend(self.backend, '/workspace', self.state['objectives'],
             'offline-job', '', revision=2, facts=[], strict=True, expected_revision=1)
@@ -107,6 +109,8 @@ class FixedHandoffTests(unittest.TestCase):
         self.assertEqual(pair[1]['blocked_by'], [pair[0]['id']])
         self.assertIn(str(self.candidate.document_uuid), pair[0]['description'])
         self.assertIn(self.candidate.current_path, pair[0]['description'])
+        self.assertNotIn('/workspace/' + self.candidate.current_path, self.source['evidence_refs'])
+        self.assertEqual(self.state['fixed_handoff_bindings'], {str(self.candidate.document_uuid): self.source['id']})
         self.assertEqual(self.state['plan_revision'], 3)
         self.assertIsNone(validate_task_plan(self.state, task_id=pair[0]['id'],
             plan_revision=3, subagent_type='finding_verifier', backend=self.backend))
@@ -133,8 +137,36 @@ class FixedHandoffTests(unittest.TestCase):
         self.state['artifact_registry'] = registry.model_dump_json()
         self.assertIsNone(self.guard.before_model(self.state, None))
         self.state['artifact_registry'] = raw
-        self.source['evidence_refs'] = ['/workspace/findings/info_observations-and-negative-results.md']
+        self.state['fixed_prior_artifact_ids'] = [str(self.candidate.document_uuid)]
         self.assertIsNone(self.guard.before_model(self.state, None))
+
+    def test_edited_handoff_notes_do_not_break_identity_or_duplicate_objectives(self):
+        self.handoff()
+        for row in self.state['objectives']:
+            if row['workflow_stage'] in ('verify', 'report'):
+                row['notes'] = 'Progress notes replaced by the coordinator.'
+        self.assertIsNone(self.guard.before_model(self.state, None))
+        self.assertEqual(len(self.state['fixed_handoff_objective_ids']), 2)
+
+    def test_stable_id_recovers_without_checkpoint_identity_field(self):
+        self.state.pop('fixed_investigation_id')
+        self.handoff()
+        self.assertEqual(len(self.state['fixed_handoff_objective_ids']), 2)
+
+    def test_model_cannot_replace_the_application_managed_plan(self):
+        self.handoff()
+        request = SimpleNamespace(state=self.state, tool_call={'name': 'commit_opplan', 'id': 'forbidden-recommit'})
+        def forbidden(_):
+            raise AssertionError('Full plan replacement must not execute')
+        self.assertEqual(self.guard.wrap_tool_call(request, forbidden).status, 'error')
+        async def aforbidden(_):
+            raise AssertionError('Full plan replacement must not execute')
+        self.assertEqual(asyncio.run(self.guard.awrap_tool_call(request, aforbidden)).status, 'error')
+
+    def test_completed_objective_met_still_routes_registered_candidates_for_review(self):
+        self.source['outcome'] = 'objective-met'
+        self.handoff()
+        self.assertEqual(len(self.state['fixed_handoff_bindings']), 1)
 
     def test_missing_scope_and_persistence_failure_do_not_advance_state(self):
         scope = self.workspace / 'plan/program-scope.md'
@@ -162,6 +194,9 @@ class FixedHandoffTests(unittest.TestCase):
     def graph(self):
         self.handoff()
         verify = next(row for row in self.state['objectives'] if row['workflow_stage'] == 'verify')
+        for row in self.state['objectives']:
+            if row['workflow_stage'] in ('verify', 'report'):
+                row['notes'] = 'Coordinator progress notes.'
         fixture = deepcopy(self.state)
         fixture['search_state'] = SearchSession(thread_id='offline-thread', run_id='offline-run',
             started_at='2026-10-27T00:00:00+00:00').model_dump_json()
@@ -207,7 +242,7 @@ class FixedHandoffTests(unittest.TestCase):
         self.assertTrue(all({'review_search', 'update_objective', 'task'} <= set(names) for names in model.offered))
         self.assertEqual(result['objectives'][:len(self.original)], self.original)
         self.assertIn('"verification_status":"unverified"', result['artifact_registry'])
-        self.assertEqual(len([row for row in result['objectives'] if row['notes'].startswith(HANDOFF_NOTE)]), 2)
+        self.assertEqual(len(result['fixed_handoff_objective_ids']), 2)
 
     def test_sync_native_review_and_independent_dispatch(self):
         self.assert_native_handoff(False)

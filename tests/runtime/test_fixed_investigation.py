@@ -67,6 +67,8 @@ class FixedInvestigationTests(unittest.TestCase):
         self.assertEqual(len(investigations), 1)
         self.assertEqual(investigations[0]['status'], 'in-progress')
         self.assertEqual(investigations[0]['owner'], 'exploit')
+        self.assertEqual(state['fixed_investigation_id'], investigations[0]['id'])
+        self.assertEqual(state['fixed_prior_artifact_ids'], [])
         self.assertEqual(state['jump_to'], 'tools')
         call = state['messages'][0].tool_calls[0]
         self.assertIsNone(validate_task_plan(state, task_id=call['args']['task_id'],
