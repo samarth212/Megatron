@@ -26,9 +26,26 @@ def arguments():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['worker','start','result','status','stop'])
     parser.add_argument('--job')
+    parser.add_argument('--poll-seconds',type=int)
+    parser.add_argument('--stall-seconds',type=int)
+    parser.add_argument('--max-seconds',type=int)
     args=parser.parse_args()
     if args.action!='worker' and not args.job:parser.error('--job is required')
+    if args.action!='start' and any(getattr(args,key) is not None for key in ('poll_seconds','stall_seconds','max_seconds')):
+        parser.error('monitoring limits apply only to start')
+    if args.action=='start':
+        try: monitoring_limits(args)
+        except ValueError as error: parser.error(str(error))
     return args
+
+
+def monitoring_limits(args):
+    values=tuple(getattr(args,key,None) if getattr(args,key,None) is not None else default
+        for key,default in [('poll_seconds',15),('stall_seconds',900),('max_seconds',7200)])
+    poll,stall,maximum=values
+    if any(type(value) is not int for value in values) or not (1<=poll<=60 and poll<=stall<=maximum<=86400):
+        raise ValueError('require 1 <= poll <= 60 and poll <= stall <= max <= 86400 seconds')
+    return values
 
 
 async def main(args):
@@ -42,6 +59,7 @@ async def main(args):
     import jobs
 
     job=jobs.load(ROOT,args.job) if args.action!='worker' else None
+    request=EngagementRequest(job.id,*monitoring_limits(args)) if args.action=='start' else None
     client=await asyncio.wait_for(Client.connect(address()),timeout=5)
     if args.action=='worker':
         from orchestration.activities import LaunchActivities,MonitorActivities
@@ -63,7 +81,7 @@ async def main(args):
                 raise ValueError('Saved submission belongs to another job')
             jobs.atomic_json(marker,record)
         try:
-            handle=await client.start_workflow(RunEngagement.run,EngagementRequest(job.id),
+            handle=await client.start_workflow(RunEngagement.run,request,
                 id=identity,task_queue=TASK_QUEUE,id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 rpc_timeout=timedelta(seconds=5))
             print(json.dumps({'job_id':job.id,'workflow_id':handle.id,'status':'submitted'}))
