@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import programs  # noqa: E402
 import jobs
+from completion import verified_marker
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LOCAL = ROOT / '.local'
@@ -182,10 +183,9 @@ def evidence_counts(job=None):
         return path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(job.workspace.resolve())
     findings = sorted(p for p in (job.workspace / 'findings').glob('*.md') if owned(p))
     verified = 0
-    import re
     for f in findings:
         try:
-            if re.search(r'^verification_status:\s*verified\s*$', f.read_text(errors='replace'), re.M):
+            if verified_marker(f.read_text(errors='replace')):
                 verified += 1
         except OSError:
             pass

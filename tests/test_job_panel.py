@@ -20,7 +20,7 @@ class JobPanelTests(unittest.TestCase):
 
     def test_panel_reads_selected_workflow_and_evidence(self):
         (self.a.workspace/'findings').mkdir(parents=True)
-        (self.a.workspace/'findings/a.md').write_text('verification_status: verified\n')
+        (self.a.workspace/'findings/a.md').write_text('---\n"verification_status": "verified"\n---\n')
         jobs.activate(self.b)
         def status(job):return {'job_id':job.id,'phase':'waiting','thread_id':job.id+'-thread'}
         with patch.object(panel,'workflow_state',side_effect=status),patch.object(panel,'worker_status',return_value={}),patch.object(panel,'compose_ps',return_value={}),patch.object(panel,'agent_activity',return_value={}):

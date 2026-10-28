@@ -3,7 +3,25 @@
 This checks saved status markers and file ownership, not vulnerability truth.
 """
 import json
-import re
+
+
+def verified_marker(text):
+    """Read plain legacy markers and Decepticon's quoted JSON/YAML frontmatter."""
+    lines = text.lstrip('\ufeff').splitlines()
+    if lines and lines[0].strip() == '---':
+        try:
+            end = next(index for index in range(1, len(lines)) if lines[index].strip() == '---')
+        except StopIteration:
+            return False
+        lines = lines[1:end]
+    values = []
+    for line in lines:
+        key, separator, value = line.partition(':')
+        if key != key.lstrip():
+            continue  # Nested metadata is not the finding's top-level verdict.
+        if separator and key.strip() in ('verification_status', '"verification_status"', "'verification_status'"):
+            values.append(value.strip())
+    return len(values) == 1 and values[0] in ('verified', '"verified"', "'verified'")
 
 
 def saved_completion(root, workspace):
@@ -16,7 +34,7 @@ def saved_completion(root, workspace):
         if not owned(finding): continue
         try: text = finding.read_text(errors='replace')
         except OSError: continue
-        if re.search(r'^verification_status:\s*verified\s*$',text,re.M): verified.append(finding)
+        if verified_marker(text): verified.append(finding)
     try:
         rules = json.loads((workspace/'plan/roe.json').read_text())
         threshold = max(1,int(rules.get('stop_after_verified_findings',1)))
