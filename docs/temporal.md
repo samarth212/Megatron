@@ -81,6 +81,10 @@ still have one attempt. A stop interrupts only the recorded run and checks its
 terminal status, with up to three attempts. Poll/stop activity timeouts mean these
 limits are not exact wall-clock shutdown guarantees.
 
+Polling holds the controller lock only for local validation, not during SDK or
+Docker reads. Temporary lock contention is retryable. Stopping the exact saved
+run does not require that lock, so a stuck poll cannot block cancellation.
+
 - `ready_for_review`: the run succeeded and its own saved report and verified
   finding markers were found. Result paths are relative to the repository root.
 - `failed`, `timeout`, or `interrupted`: Decepticon ended with that outcome.
@@ -102,6 +106,19 @@ reconciliation of that initial ambiguity is still later work.
 
 Scope, credentials, and raw responses remain local. Temporal history contains job
 IDs, handles, progress fingerprints, outcome reasons, and report/finding paths.
+
+If a terminated run has a committed independent verdict and reporter-complete
+finding but lacks an aggregate assessment, disable its target gateway and run:
+
+```sh
+python3 scripts/recover_report.py --job JOB_ID
+```
+
+This offline export checks canonical finding and verifier evidence hashes, refuses
+to overwrite a different assessment, and records `supervisor/report-recovery.json`.
+It uses zero model calls and target requests. Its `report_only_complete` status
+does not change the original Temporal result, OPPLAN or native finalization receipt.
+The report is a recovered human-review draft, not proof of a successful swarm run.
 
 ## Tests
 
