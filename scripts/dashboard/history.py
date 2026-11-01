@@ -1,0 +1,57 @@
+"""Job discovery never adopts a different target or consults a global active job."""
+import time
+import threading
+import jobs
+from .catalog import DashboardError, TARGETS
+from .storage import read_json
+from .progress import progress
+
+
+class JobViews:
+    def __init__(self, root, workflow):
+        self.root, self.workflow = root, workflow
+        self.lock = threading.Lock()
+        self.cache = {}
+
+    def job(self, identifier):
+        try:
+            job = jobs.load(self.root, identifier)
+        except (ValueError, OSError, KeyError):
+            raise DashboardError('JOB_NOT_FOUND', 'This job is not available.', 404) from None
+        if job.program not in {v['program'] for v in TARGETS.values()}:
+            raise DashboardError('JOB_NOT_FOUND', 'This job is not available.', 404)
+        return job
+
+    def history(self):
+        directory = self.root/'.local/jobs'
+        result = []
+        for path in directory.iterdir() if directory.is_dir() else []:
+            try:
+                job = self.job(path.name)
+                manifest = read_json(job.directory, 'job.json', {})
+                cached = read_json(self.root/'.local/dashboard/status', job.id+'.json', {})
+                result.append({'id': job.id, 'target': 'seedmoney', 'created_at': manifest.get('created_at'),
+                    'temporal_status': cached.get('temporal_status', 'Open to check status'),
+                    'step': cached.get('step'), 'phase': cached.get('phase')})
+            except DashboardError:
+                continue
+        return sorted(result, key=lambda r: r.get('created_at') or '', reverse=True)[:100]
+
+    def detail(self, identifier):
+        job = self.job(identifier)
+        with self.lock:
+            cached = self.cache.get(identifier)
+            if cached and time.monotonic()-cached[0] < 3:
+                workflow = cached[1]
+            else:
+                workflow = self.workflow(job)
+                self.cache[identifier] = (time.monotonic(), workflow)
+        view = {'id': job.id, 'target': 'seedmoney',
+            'created_at': read_json(job.directory, 'job.json', {}).get('created_at'),
+            **progress(job, workflow),
+            'diagnostics': {'job_id': job.id, 'workflow_id': 'megatron-launch-'+job.id,
+                'phase': workflow.get('phase', 'unavailable')}}
+        if view['phase'] != 'unavailable':
+            jobs.atomic_json(self.root/'.local/dashboard/status'/f'{job.id}.json', {
+                k: view[k] for k in ['step', 'phase', 'temporal_status']})
+        return view
