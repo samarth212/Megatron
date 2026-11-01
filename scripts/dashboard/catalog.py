@@ -1,0 +1,32 @@
+"""Trusted target catalog. Browser input cannot add a target or change its scope."""
+from launch_policy import validate
+
+TARGETS = {'seedmoney': {'id': 'seedmoney', 'name': 'SeedMoney', 'program': 'seedmoney-readonly',
+    'description': 'Read-only investigation of the approved SeedMoney scope.'}}
+
+
+class DashboardError(ValueError):
+    def __init__(self, code, message, status=400):
+        self.code, self.message, self.status = code, message, status
+        super().__init__(message)
+
+
+def target(identifier):
+    if identifier not in TARGETS:
+        raise DashboardError('UNKNOWN_TARGET', 'Choose a configured target.')
+    return TARGETS[identifier]
+
+
+def catalog(root):
+    rows = []
+    for item in TARGETS.values():
+        row = {**item, 'available': False}
+        try:
+            settings = validate(root, item['program'])
+            row.update(available=True, model=settings['profile']['model'],
+                limits=settings['profile']['limits'], policy=settings['fingerprint'],
+                scope=(root/'programs'/item['program']/'scope.md').read_text()[:20000])
+        except Exception:
+            row['reason'] = 'Local scope, provider, or launch settings need attention. See docs/launcher.md.'
+        rows.append(row)
+    return rows
