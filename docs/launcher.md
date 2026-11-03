@@ -1,0 +1,108 @@
+# Deterministic launch command
+
+For a configured read-only program, run from the Megatron repository:
+
+```sh
+make start-check PROGRAM=seedmoney-readonly
+make start PROGRAM=seedmoney-readonly MODEL=glm-5.3-uncensored APPROVE=1
+```
+
+`start-check` validates local program, model and limit settings. It does not start
+services, create a job or send requests. `APPROVE=1` explicitly authorizes the
+fresh job using the operator's current program scope, provider and launch profile.
+An expired or future testing window blocks launch; dates are never changed by the
+launcher. The existing SeedMoney window must be explicitly renewed before use.
+
+The launch stages are validation, image provenance, fresh job configuration,
+Temporal/worker readiness, stack startup, normal preflight, gateway checks and
+Temporal submission. There are no model calls for initialization. Docker images
+must already be built from the clean sibling Decepticon fork (`make build`), and
+external infrastructure images must already be available (`make pull`). The
+launcher starts local Temporal and a worker when absent. An active worker with
+older code blocks admission with a diagnostic; it is never killed automatically.
+
+## Settings
+
+Program scope and authorization remain in `programs/<name>/program.json` and
+`scope.md`. Reusable launch settings live in the ignored private file
+`.local/launch-profiles/<name>.json`:
+
+```json
+{
+  "gateway": "seedmoney-readonly",
+  "provider_file": ".local/secrets/glm-provider.json",
+  "model": "glm-5.3-uncensored",
+  "public_key": "<deployed publishable browser key>",
+  "limits": {
+    "max_model_calls": 50,
+    "max_target_requests": 80,
+    "max_donor_reads": 3,
+    "max_seconds": 900,
+    "stall_seconds": 240,
+    "poll_seconds": 10
+  }
+}
+```
+
+The provider file contains `base_url`, `api_key` and `model`. Keys remain local;
+the launcher snapshots the selected model into each job without changing global
+defaults. `MODEL=...` must match the profile. The current adapter supports the
+SeedMoney read-only gateway only; unsupported programs fail instead of launching
+with unrestricted live networking. The legacy lab commands remain available.
+
+The fixed gateway retains allowlisted GET/HEAD, one upstream request at a time,
+one request per second, presence-only donor filtering, redaction, all-role model
+request counting and output-token limits. Both gateway and model forwarding stay
+unarmed during preparation. The deadline is created once immediately before
+submission and cannot exceed the approved program window. Restarts preserve
+counters; rerunning setup cannot reset them. Startup probes use denied routes or
+local metadata and do not forward upstream requests.
+
+## Progress and errors
+
+The command emits one JSON object per progress event and a final result containing
+the job ID, workflow ID, API address, limits and exact monitoring commands.
+
+Each request keeps:
+
+- `.local/launches/<request>/events.jsonl`: stage, timestamp, status and error code.
+- `.local/launches/<request>/commands.log`: sanitized command diagnostics.
+- `.local/launches/<request>/result.json`: job identity, last stage and outcome.
+- `.local/temporal/server.log` and `worker.log`: automatically started service logs.
+- `.local/jobs/<job>/engagement/events.jsonl`: agent events after dispatch.
+
+An error identifies its stage. `AUTHORIZATION_WINDOW` means explicit approval dates
+need attention. An image error requires a rebuild; stale worker diagnostics require
+stopping the old worker before rerunning. A failed gateway or preflight check never
+submits the swarm. After stack startup, failure attempts to stop only that job's
+stack and records whether cleanup was confirmed. Evidence and volumes are retained.
+
+`submitted` means Temporal accepted the workflow, not that the investigation
+finished. Use the printed `make status`, `make result` and `make stop` commands.
+Native finalization and Temporal `ready_for_review` remain the success criteria.
+
+## Retries and frontend integration
+
+For an explicit retry identity:
+
+```sh
+make start PROGRAM=seedmoney-readonly APPROVE=1 REQUEST=my-launch-request
+```
+
+A completed request returns the saved submission without creating another job.
+A failed or interrupted request cannot be rerun under the same ID. If submission
+was uncertain, inspect its exact saved job/workflow before any new attempt; the
+launcher records `submission_may_have_started` and attempts to stop its stack.
+Never use another request ID to bypass an exhausted allowance in an existing job.
+
+`scripts.start.launch(...)` accepts structured arguments and an event callback.
+A future authenticated frontend can call that same pipeline, supply a request ID
+as an idempotency key, and render the events without using a coding agent. This
+change does not add an HTTP endpoint or modify the existing dashboard's buttons.
+
+## Offline verification
+
+Tests cover stage order, no-approval rejection, expiry, request replay, ambiguous
+submission, cleanup, secret redaction, actual Compose merging, worker readiness,
+and gateway HTTP enforcement using synthetic upstream transport. No live target
+or paid provider call is required. A live model run is a separate operator action.

@@ -104,7 +104,20 @@ Start the shared worker in another:
 make temporal-worker
 ```
 
-Then use `make panel`, or operate an explicit job from the CLI:
+For the configured SeedMoney read-only profile, the [deterministic launcher](docs/launcher.md)
+creates a fresh isolated job, checks services and safety gates, and submits Temporal:
+
+```sh
+make start-check PROGRAM=seedmoney-readonly
+make start PROGRAM=seedmoney-readonly MODEL=glm-5.3-uncensored APPROVE=1
+```
+
+An inactive authorization window stops before setup. The launcher does not extend
+dates, reset counters, or run a coding agent. Progress and failures are saved as
+structured JSON events with diagnostic paths. It can start absent local Temporal
+services; manual service startup above remains available.
+
+Use `make panel`, or operate an explicit lab job from the CLI:
 
 ```sh
 make configure PROGRAM=local-lab JOB=lab-one
