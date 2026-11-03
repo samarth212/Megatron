@@ -90,3 +90,47 @@ class GatewayTests(unittest.TestCase):
         self.gateway.configure(self.root,self.root,'model')
         self.assertEqual(self.request('POST','/v1/chat/completions',body=body)[0],402)
         self.assertEqual(self.upstream.call_count,2)
+
+    def response(self, body):
+        response=Mock(status=200)
+        response.getheader.side_effect=lambda name,default=None: 'application/json' if name=='Content-Type' else default
+        response.read.return_value=body
+        self.upstream.return_value.getresponse.return_value=response
+
+    def test_bearer_only_donor_requests_cannot_bypass_read_cap(self):
+        self.arm();self.response(b'[{"email":"private@example.invalid"}]')
+        path='/_backend/rest/v1/transactions?select=email'
+        headers={'Authorization':'Bearer '+self.config['public_key']}
+        self.assertEqual(self.request('GET',path,headers)[0],200)
+        self.assertEqual(self.request('GET',path,headers)[0],429)
+        self.assertEqual(self.upstream.call_count,1)
+
+    def test_configured_slower_pacing_is_honored(self):
+        self.arm();self.response(b'[]')
+        self.gateway.CONFIG['min_inter_request_delay_ms']=5000
+        self.gateway.last_request=99
+        with patch.object(self.gateway.time,'monotonic',return_value=100),patch.object(self.gateway.time,'sleep') as sleep:
+            self.assertEqual(self.request('GET','/_backend/rest/v1/users?select=id')[0],200)
+        sleep.assert_called_once_with(4)
+
+    def test_unexpected_backend_fields_or_rows_are_never_returned(self):
+        self.arm()
+        for body in [b'[{"id":"fixture","unexpected":"private-value"}]',b'["private-value"]']:
+            with self.subTest(body=body):
+                self.response(body)
+                status,returned=self.request('GET','/_backend/rest/v1/users?select=id')
+                self.assertEqual(status,502)
+                self.assertNotIn(b'private-value',returned)
+
+    def test_absolute_request_target_never_forwards(self):
+        self.arm();self.response(b'[]')
+        self.assertEqual(self.request('GET','https://unapproved.invalid/')[0],403)
+        self.upstream.assert_not_called()
+
+    def test_malformed_model_requests_are_rejected_without_provider_calls(self):
+        self.gateway.configure(self.root,self.root,'model');self.arm()
+        for value in [[], {'model':'fixture','max_tokens':-1}, {'model':'fixture','max_tokens':'many'}]:
+            with self.subTest(value=value):
+                self.assertEqual(self.request('POST','/v1/chat/completions',body=json.dumps(value))[0],400)
+        self.assertEqual(self.request('POST','/v1/chat/completions',headers={'Content-Length':'invalid'},body='{}')[0],400)
+        self.upstream.assert_not_called()

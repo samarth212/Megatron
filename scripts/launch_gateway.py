@@ -18,7 +18,8 @@ def prepare(job, profile, provider):
     source = job.root / 'deployment/gateways/seedmoney_readonly.py'
     (directory / 'gateways.py').write_bytes(source.read_bytes())
     config = {**profile['limits'], 'public_key': profile['public_key'],
-        'provider_base': provider['base_url'], 'model': provider['model']}
+        'provider_base': provider['base_url'], 'model': provider['model'],
+        'min_inter_request_delay_ms': json.loads((job.directory/'program.json').read_text())['rate_limits']['min_inter_request_delay_ms']}
     jobs.atomic_json(directory / 'config.json', config)
     replacements = {'CUSTOM_OPENAI_API_BASE': 'http://model-cap/v1',
         'DECEPTICON_LLM_MAX_TOKENS': '4096', 'DECEPTICON_LLM_TIMEOUT_SECONDS': '100', 'LITELLM_LOG': 'ERROR'}

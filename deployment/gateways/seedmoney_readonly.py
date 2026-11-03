@@ -1,5 +1,4 @@
 """Live-run gateways: allowlisted read-only target requests, bounded GLM calls."""
-import base64
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import http.client
 import json
@@ -67,13 +66,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if MODE!='model':self.deny('DO NOT CHANGE ANYTHING: POST forbidden');return
         if self.path!='/v1/chat/completions':self.deny('Only model completions are permitted');return
-        size=int(self.headers.get('Content-Length','0'))
+        try:size=int(self.headers.get('Content-Length','0'))
+        except ValueError:self.deny('Invalid model request length',400);return
         if not 0<size<=1000000:self.deny('Model request size limit',413);return
         try:data=json.loads(self.rfile.read(size))
         except Exception:self.deny('Invalid JSON',400);return
+        if not isinstance(data,dict):self.deny('Model request must be an object',400);return
         if data.get('model')!=CONFIG['model']:self.deny('Requested model does not match the job snapshot',400);return
         for name in ['max_tokens','max_completion_tokens','max_output_tokens']:
-            if name in data:data[name]=min(int(data[name]),4096)
+            if name in data:
+                if type(data[name]) is not int or data[name]<1:self.deny('Token limits must be positive integers',400);return
+                data[name]=min(data[name],4096)
         if not any(name in data for name in ['max_tokens','max_completion_tokens','max_output_tokens']):data['max_tokens']=4096
         if not reserve():self.deny('Live-run model request/time cap reached',402);return
         origin=urlsplit(CONFIG['provider_base'])
@@ -93,7 +96,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):self.do_GET()
     def do_GET(self):
         global last_request
-        path=urlsplit(self.path).path
+        parsed=urlsplit(self.path)
+        if parsed.scheme or parsed.netloc or not self.path.startswith('/'):
+            self.deny('Absolute request targets are forbidden');return
+        path=parsed.path
         if path=='/health':self.reply(200,{'ok':True,'mode':MODE});return
         if MODE=='model':self.deny('Only model completion POST is allowed');return
         if path=='/__audit__/public-config.json':
@@ -117,7 +123,9 @@ class Handler(BaseHTTPRequestHandler):
             if resource.endswith('/transactions'):
                 query['order']='transaction_id.asc'
                 query['email']='like.*@*'
-                donor=self.command=='GET' and self.headers.get('apikey')==CONFIG['public_key'] and bool(selected & {'email','phone','first_name','last_name'})
+                public_credential=(self.headers.get('apikey')==CONFIG['public_key']
+                    or self.headers.get('Authorization')=='Bearer '+CONFIG['public_key'])
+                donor=self.command=='GET' and public_credential and bool(selected & {'email','phone','first_name','last_name'})
             elif 'order' in query:self.deny('Ordering is not allowlisted for this endpoint');return
             target=resource+'?'+urlencode(query)
         elif path not in ['/','/dashboard','/dashboard/users'] and not re.fullmatch(r'/_next/static/chunks/[A-Za-z0-9_.-]+\.(js|css)',path):
@@ -135,7 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             headers['Authorization']=authorization
         UPSTREAM.acquire()
         with PACE:
-            wait=max(0,1-(time.monotonic()-last_request))
+            interval=max(1000,CONFIG.get('min_inter_request_delay_ms',1000))/1000
+            wait=max(0,interval-(time.monotonic()-last_request))
             if wait:time.sleep(wait)
             last_request=time.monotonic()
         if time.time()>deadline():
@@ -150,6 +159,9 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.loads(body)
                 if not isinstance(data,list) or len(data)>1:raise ValueError('Unexpected backend response')
                 for row in data:
+                    if (not isinstance(row,dict) or not set(row)<=selected
+                            or any(isinstance(value,(list,dict)) for value in row.values())):
+                        raise ValueError('Unexpected backend row or columns')
                     for name in ['email','phone','first_name','last_name']:
                         if name in row:
                             value=row[name];present=value is not None and value!='';redacted_fields[name]=present

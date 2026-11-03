@@ -38,6 +38,15 @@ class GatewayPreparationTests(unittest.TestCase):
         self.assertFalse((self.job.directory/'gateway/launch-deadline.json').exists())
         with self.assertRaises(ValueError):launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
 
+    def test_slower_program_rate_is_copied_to_gateway(self):
+        path=self.job.directory/'program.json'
+        program=json.loads(path.read_text())
+        program['rate_limits']['min_inter_request_delay_ms']=5000
+        path.write_text(json.dumps(program))
+        launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
+        config=json.loads((self.job.directory/'gateway/config.json').read_text())
+        self.assertEqual(config['min_inter_request_delay_ms'],5000)
+
     def test_deadline_is_exclusive_and_never_exceeds_authorized_window(self):
         launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
         end=time.time()+30
