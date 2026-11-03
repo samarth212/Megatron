@@ -15,9 +15,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import approve
 import configure
@@ -48,7 +51,11 @@ class Actions:
                 text = text.replace(secret, '[REDACTED]')
         return text
 
-    def command(self, args, *, job=None, timeout=60):
+    def command(self, args, *, job=None, timeout=60, live=False):
+        # Record the operation, never its environment, keys or command arguments.
+        self.log_output('Running ' + Path(str(args[0])).name)
+        if live:
+            return self.stream_command(args, job=job, timeout=timeout)
         try:
             result = subprocess.run(args, cwd=self.root,
                 env=jobs.deployment_environment(job) if job else None,
@@ -61,6 +68,32 @@ class Actions:
             self.log_output(result.stdout + '\n' + result.stderr)
             raise LaunchError('COMMAND_FAILED', 'Command failed; inspect commands.log for sanitized diagnostics')
         return result.stdout
+
+    def stream_command(self, args, *, job, timeout):
+        process = subprocess.Popen(args, cwd=self.root,
+            env=jobs.deployment_environment(job) if job else None,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        output = []
+
+        def drain():
+            for line in process.stdout:
+                output.append(line)
+                self.log_output(line.rstrip('\n'))
+            process.stdout.close()
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            reader.join(timeout=3)
+            raise LaunchError('COMMAND_TIMEOUT', 'Startup command timed out; inspect commands.log') from None
+        reader.join(timeout=3)
+        if process.returncode:
+            raise LaunchError('COMMAND_FAILED', 'Startup command failed; inspect commands.log')
+        return ''.join(output)
 
     def log_output(self, text):
         if isinstance(text, bytes):
@@ -90,7 +123,7 @@ class Actions:
             self.command([str(self.root / '.local/temporal-venv/bin/python'), 'scripts/launch_services.py'], timeout=55)
 
     def stack(self):
-        self.command(jobs.compose(self.job) + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '360'], job=self.job, timeout=390)
+        self.command(jobs.compose(self.job) + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '360'], job=self.job, timeout=390, live=True)
 
     def preflight(self):
         self.command([sys.executable, 'scripts/preflight.py', '--job', self.job.id], timeout=90)
@@ -145,7 +178,8 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
 
         def event(status, **details):
             entry = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'request_id': request_id,
-                'stage': stage, 'status': status, 'job_id': actions.job.id if actions.job else None, **details}
+                'stage': stage, 'status': status, 'job_id': actions.job.id if actions.job else None,
+                'diagnostics': str(directory / 'commands.log'), **details}
             with (directory / 'events.jsonl').open('a') as output:
                 os.chmod(directory / 'events.jsonl', 0o600)
                 output.write(json.dumps(entry) + '\n')
@@ -164,6 +198,8 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
                     record['job_id'] = actions.job.id
                     record['policy_sha256'] = actions.settings['fingerprint']
                     jobs.atomic_json(receipt, record)
+                record['stage'] = stage
+                jobs.atomic_json(receipt, record)
                 if stage == 'stack':
                     stack_started = True
                 value = getattr(actions, stage)()

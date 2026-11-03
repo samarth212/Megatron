@@ -96,3 +96,13 @@ class StartTests(unittest.TestCase):
         events=[json.loads(l) for l in Path(result['logs']).read_text().splitlines()]
         self.assertEqual([e['stage'] for e in events if e['status']=='passed'],STAGES)
         self.assertNotIn('synthetic-secret-key',json.dumps(events))
+
+    def test_streamed_startup_errors_are_saved_and_redacted(self):
+        directory=self.root/'stream-logs';directory.mkdir()
+        actions=Actions(self.root,directory)
+        actions.settings={'provider':{'api_key':'synthetic-secret-key'}}
+        with self.assertRaises(LaunchError):
+            actions.command([sys.executable,'-c',"print('startup synthetic-secret-key failure',flush=True); raise SystemExit(7)"],live=True)
+        text=(directory/'commands.log').read_text()
+        self.assertIn('startup [REDACTED] failure',text)
+        self.assertNotIn('synthetic-secret-key',text)

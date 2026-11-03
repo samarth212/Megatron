@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,12 @@ from launch_fixture import provision
 
 
 class StartCliTests(unittest.TestCase):
+    def test_launcher_can_be_imported_by_a_future_frontend_without_running(self):
+        root=Path(__file__).resolve().parents[1]
+        out=subprocess.run([sys.executable,'-c','from scripts.start import launch; print(callable(launch))'],
+            cwd=root,capture_output=True,text=True,check=True)
+        self.assertEqual(out.stdout.strip(),'True')
+
     def test_check_does_not_launch_or_start_services(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);provision(root)
