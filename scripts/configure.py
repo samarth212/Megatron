@@ -111,15 +111,15 @@ def configure(name=None, job_id=None, new_job=False):
             return configure_job(job)
 
 
-def configure_job(job):
+def configure_job(job, *, provider=None):
     for marker in ['temporal-submission.json','temporal-launch.json']:
         if (job.supervisor/marker).exists():
             raise ValueError('This job has a Temporal submission; create a new job instead of changing its configuration')
     name = job.program
-    program = programs.load(ROOT, name)
+    program = programs.load(job.root, name)
     lab = program['kind'] == 'lab'
 
-    provider = json.loads((LOCAL / 'secrets/provider.json').read_text())
+    provider = provider or json.loads((LOCAL / 'secrets/provider.json').read_text())
     private_json(job.secrets / 'provider.json', provider)
     path = job.secrets / 'runtime.json'
     runtime = json.loads(path.read_text()) if path.exists() else {k: secrets.token_hex(24) for k in ['POSTGRES_PASSWORD', 'NEO4J_PASSWORD', 'LITELLM_MASTER_KEY', 'LITELLM_SALT_KEY']}
@@ -144,9 +144,9 @@ def configure_job(job):
     engagement = job.workspace
     (engagement / 'plan').mkdir(parents=True, exist_ok=True)
     if lab:
-        scope = (ROOT / 'lab/scope.md').read_text()
+        scope = (job.root / 'lab/scope.md').read_text()
     else:
-        scope = (ROOT / 'programs' / program['name'] / 'scope.md').read_text()
+        scope = (job.root / 'programs' / program['name'] / 'scope.md').read_text()
     (engagement / 'scope.md').write_text(scope)
     roe = build_roe(program, dt.datetime.now(dt.timezone.utc))
     roe['engagement_name'] = job.engagement

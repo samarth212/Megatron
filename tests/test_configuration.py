@@ -65,6 +65,16 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual((a.workspace / 'plan/roe.json').read_bytes(), scope)
         self.assertNotEqual(self.configure(new_job=True).id, a.id)
 
+    def test_explicit_provider_is_snapshotted_without_changing_global_default(self):
+        job = jobs.create(self.root, 'local-lab', 'model-job')
+        original = (self.root / '.local/secrets/provider.json').read_bytes()
+        provider = {'base_url': 'https://fixture.invalid/v1', 'model': 'selected-glm', 'api_key': 'synthetic-key'}
+        with contextlib.redirect_stdout(io.StringIO()):
+            configure.configure_job(job, provider=provider)
+        self.assertEqual(json.loads((job.secrets / 'provider.json').read_text()), provider)
+        self.assertEqual((self.root / '.local/secrets/provider.json').read_bytes(), original)
+        self.assertIn("CUSTOM_OPENAI_MODEL='selected-glm'", job.stack_env.read_text())
+
     def test_active_controller_prevents_reconfiguration(self):
         a = self.configure(job_id='job-one')
         with jobs.lock(a, 'controller', blocking=False):
