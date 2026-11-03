@@ -10,11 +10,21 @@ import datetime as dt
 import json
 import pathlib
 import re
+from zoneinfo import ZoneInfo
 
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,39}$')
 HOST_RE = re.compile(r'^(\*\.)?([a-z0-9-]+\.)+[a-z]{2,}$')
 LIVE_DELAY_FLOOR_MS = 200
 MAX_CONCURRENCY = 4
+
+
+def window_bounds(program):
+    window = program['window']
+    timezone = ZoneInfo(window.get('timezone', 'UTC'))
+    start = dt.date.fromisoformat(window['start'])
+    end = dt.date.fromisoformat(window['end']) + dt.timedelta(days=1)
+    return (dt.datetime.combine(start, dt.time.min, timezone),
+            dt.datetime.combine(end, dt.time.min, timezone))
 
 
 def local_lab():
@@ -62,6 +72,7 @@ def validate(program, directory):
     end = dt.date.fromisoformat(window['end'])
     if end < start:
         raise ValueError('window end precedes start')
+    window_bounds(program)  # Validate an explicit timezone before configuration.
     rates = program.get('rate_limits') or {}
     concurrency = int(rates.get('max_concurrent_connections', 2))
     delay = int(rates.get('min_inter_request_delay_ms', 500))

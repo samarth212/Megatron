@@ -19,8 +19,7 @@ def validate(root, program_name, model=None):
     if program['kind'] == 'lab':
         raise LaunchError('PROFILE_UNSUPPORTED', 'This launcher currently supports bounded live read-only profiles; use make run for the lab')
     now = dt.datetime.now(dt.timezone.utc)
-    start = dt.datetime.fromisoformat(program['window']['start']).replace(tzinfo=dt.timezone.utc)
-    end = dt.datetime.fromisoformat(program['window']['end']).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+    start, end = programs.window_bounds(program)
     if not start <= now < end:
         raise LaunchError('AUTHORIZATION_WINDOW', 'Program testing window is inactive. Update programs/' + program_name + '/program.json only with operator authorization; dates are never extended automatically')
     profile = json.loads((root / '.local/launch-profiles' / (program_name + '.json')).read_text())

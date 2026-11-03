@@ -38,7 +38,7 @@ def build_roe(program, now):
     else:
         start = dt.date.fromisoformat(program['window']['start'])
         end = dt.date.fromisoformat(program['window']['end'])
-        testing_window = f"Program window {start} to {end}; stop on operator request"
+        testing_window = f"Program window {start} to {end} ({program['window'].get('timezone', 'UTC')}); stop on operator request"
         data_handling = ('Evidence stays local. The configured model provider is operator-authorized '
                          'for program material. Draft reports stay local; submission is manual.')
         in_scope = [{'target': t, 'type': 'domain'} for t in program['targets']]
@@ -49,8 +49,8 @@ def build_roe(program, now):
         # Full timezone-aware ISO datetimes: the RoE parser compares these
         # against offset-aware now() — naive date-only strings crash the
         # comparison and kill every subagent dispatch at the gate.
-        window_start = dt.datetime.combine(start, dt.time.min, tzinfo=dt.timezone.utc).isoformat()
-        window_end = dt.datetime.combine(end + dt.timedelta(days=1), dt.time.min, tzinfo=dt.timezone.utc).isoformat()
+        bounds = programs.window_bounds(program)
+        window_start, window_end = (value.isoformat() for value in bounds)
     return {
         'engagement_name': program['name'],
         'client': program.get('platform') or 'Local workspace owner',

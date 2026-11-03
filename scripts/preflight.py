@@ -55,7 +55,11 @@ def check(job=None):
     enforcement = rules['machine_enforcement']
     assert enforcement['mode'] == 'enforce'
     assert enforcement['in_scope'], 'live program needs at least one in-scope target'
-    assert dt.datetime.now(dt.timezone.utc).date() <= dt.date.fromisoformat(rules['end_date']), 'Authorization expired'
+    now = dt.datetime.now(dt.timezone.utc)
+    windows = [(dt.datetime.fromisoformat(start), dt.datetime.fromisoformat(end))
+               for start, end in enforcement['authorized_windows']]
+    assert windows and all(start.tzinfo and end.tzinfo for start, end in windows), 'Authorization needs timezone-aware windows'
+    assert any(start <= now < end for start, end in windows), 'Authorization expired or not yet active'
     sandbox_service = 'sandbox' if mode == 'lab' else 'sandbox-live'
     net = json.loads(docker('network', 'inspect', f'{project}_labnet'))[0]
     assert net['Internal'], 'Lab network has external routing'
