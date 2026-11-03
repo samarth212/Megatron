@@ -56,6 +56,23 @@ def arm(job, seconds, window_end):
 
 def verify(job, command):
     """All probes are denied/local metadata; no upstream target/model calls."""
+    copied = job.directory / 'gateway/gateways.py'
+    if copied.read_bytes() != (job.root / 'deployment/gateways/seedmoney_readonly.py').read_bytes():
+        raise ValueError('Gateway source changed during preparation')
+    expected = {'target-readonly': {f'{job.project}_labnet', f'{job.project}_gateway-egress'},
+        'model-cap': {f'{job.project}_control'}}
+    for service, networks in expected.items():
+        info = json.loads(command(['docker', 'inspect', f'{job.project}-{service}-1']))[0]
+        if not info['State']['Running'] or set(info['NetworkSettings']['Networks']) != networks:
+            raise ValueError('Gateway is stopped or has unexpected network attachments')
+        if info['HostConfig'].get('PortBindings') or info['Config']['Image'] != IMAGE:
+            raise ValueError('Gateway image or public port boundary differs from policy')
+        if not info['HostConfig'].get('ReadonlyRootfs') or info['HostConfig'].get('Privileged'):
+            raise ValueError('Gateway container is not restricted')
+        from preflight import mount_source_matches
+        if not any(m['Destination']=='/config' and not m['RW']
+                   and mount_source_matches(m['Source'],job.directory/'gateway') for m in info['Mounts']):
+            raise ValueError('Gateway does not mount this job configuration read-only')
     for network in ['labnet', 'targetnet']:
         info = json.loads(command(['docker', 'network', 'inspect', f'{job.project}_{network}']))[0]
         if not info['Internal']:
@@ -80,4 +97,5 @@ print(json.dumps({'write_methods_blocked':True,'dangerous_routes_blocked':True,'
     for path in counters.glob('*-counts.json'):
         if json.loads(path.read_text())['forwarded']:
             raise ValueError('Prelaunch safety checks unexpectedly forwarded traffic')
+    jobs.atomic_json(job.evidence / 'gateway-preflight.json', json.loads(result))
     return json.loads(result)

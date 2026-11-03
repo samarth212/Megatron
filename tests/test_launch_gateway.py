@@ -3,6 +3,8 @@ import io
 import json
 from pathlib import Path
 import sys
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -41,3 +43,34 @@ class GatewayPreparationTests(unittest.TestCase):
         end=time.time()+30
         self.assertEqual(launch_gateway.arm(self.job,900,end),end)
         with self.assertRaises(FileExistsError):launch_gateway.arm(self.job,900,end+9999)
+
+    def test_gateway_boundary_validation_and_deny_only_probes(self):
+        launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
+        calls=[]
+        def command(args,**kwargs):
+            calls.append(args)
+            if args[:3]==['docker','network','inspect']:
+                return json.dumps([{'Internal':True}])
+            if args[:2]==['docker','inspect']:
+                target='target-readonly' in args[2]
+                networks=[self.job.project+'_labnet',self.job.project+'_gateway-egress'] if target else [self.job.project+'_control']
+                return json.dumps([{'State':{'Running':True},'NetworkSettings':{'Networks':dict.fromkeys(networks,{})},
+                    'HostConfig':{'PortBindings':{},'ReadonlyRootfs':True},'Config':{'Image':launch_gateway.IMAGE},
+                    'Mounts':[{'Destination':'/config','Source':str(self.job.directory/'gateway'),'RW':False}]}])
+            return json.dumps({'write_methods_blocked':True})
+        result=launch_gateway.verify(self.job,command)
+        self.assertTrue(result['write_methods_blocked'])
+        self.assertFalse((self.job.directory/'gateway/launch-deadline.json').exists())
+        self.assertTrue((self.job.evidence/'gateway-preflight.json').exists())
+
+    @unittest.skipUnless(shutil.which('docker'),'Docker CLI not installed')
+    def test_real_compose_merge_keeps_targetnet_internal_and_model_proxy(self):
+        launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
+        source=Path(__file__).resolve().parents[1]/'compose.yaml'
+        (self.root/'compose.yaml').write_bytes(source.read_bytes())
+        out=subprocess.run(jobs.compose(self.job)+['config','--format','json'],cwd=self.root,
+            env=jobs.deployment_environment(self.job),capture_output=True,text=True,check=True)
+        config=json.loads(out.stdout)
+        self.assertTrue(config['networks']['targetnet']['internal'])
+        self.assertTrue(config['networks']['labnet']['internal'])
+        self.assertEqual(config['services']['litellm']['environment']['CUSTOM_OPENAI_API_BASE'],'http://model-cap/v1')
