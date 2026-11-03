@@ -4,7 +4,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'scripts'))
 import launch_services
@@ -20,7 +20,7 @@ class ServiceReadinessTests(unittest.IsolatedAsyncioTestCase):
         for target,value in [
             ('temporalio.client.Client.connect',AsyncMock(return_value=self.client)),
             ('launch_services.worker_prefix',Mock(return_value='megatron-current-')),
-            ('launch_services.socket.socket',Mock()),
+            ('launch_services.socket.socket',MagicMock()),
             ('launch_services.os.kill',Mock())]:
             p=patch(target,value);p.start();self.addCleanup(p.stop)
         launch_services.socket.socket.return_value.__enter__.return_value.connect_ex.return_value=0
