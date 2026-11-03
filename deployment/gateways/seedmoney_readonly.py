@@ -25,6 +25,8 @@ def configure(config_dir='/config',state_dir='/state',mode=None):
 
 
 def deadline():
+    if (CONFIG_DIR/'stop.json').exists():
+        return 0
     try:
         return json.loads((CONFIG_DIR/'launch-deadline.json').read_text())['deadline']
     except (OSError, ValueError, KeyError):

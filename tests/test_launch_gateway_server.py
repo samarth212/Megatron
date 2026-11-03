@@ -75,6 +75,12 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request('GET','/')[0],429)
         self.upstream.assert_not_called()
 
+    def test_stop_marker_revokes_an_unexpired_job(self):
+        self.arm()
+        (self.root/'stop.json').write_text('{"revoked":true}')
+        self.assertEqual(self.request('GET','/')[0],429)
+        self.upstream.assert_not_called()
+
     def test_model_calls_share_a_persisted_cap_and_tokens_are_clamped(self):
         self.gateway.configure(self.root,self.root,'model')
         self.arm()

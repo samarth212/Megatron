@@ -53,6 +53,11 @@ class GatewayPreparationTests(unittest.TestCase):
         self.assertEqual(launch_gateway.arm(self.job,900,end),end)
         with self.assertRaises(FileExistsError):launch_gateway.arm(self.job,900,end+9999)
 
+    def test_stopped_job_cannot_be_rearmed(self):
+        launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
+        (self.job.directory/'gateway/stop.json').write_text('{"revoked":true}')
+        with self.assertRaises(ValueError):launch_gateway.arm(self.job,2700,time.time()+9999)
+
     def test_gateway_boundary_validation_and_deny_only_probes(self):
         launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
         calls=[]

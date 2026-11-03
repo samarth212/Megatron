@@ -152,6 +152,11 @@ class Actions:
 
     def cleanup(self):
         # Stopping must work even when the diagnostics disk is full/unwritable.
+        if (self.job.directory/'gateway').is_dir():
+            try:
+                jobs.atomic_json(self.job.directory/'gateway/stop.json', {'job_id':self.job.id,'revoked':True})
+            except OSError:
+                pass
         result = subprocess.run(jobs.compose(self.job) + ['stop'], cwd=self.root,
             env=jobs.deployment_environment(self.job), capture_output=True, text=True, timeout=45)
         try:
