@@ -41,8 +41,8 @@ def validate(root, program_name, model=None):
         raise LaunchError('MODEL_MISMATCH', 'Requested model differs from the operator launch profile')
     if not re.fullmatch(r'[a-zA-Z0-9._/-]+', profile['model']):
         raise LaunchError('MODEL_INVALID', 'Invalid model identifier')
-    if not isinstance(profile.get('public_key'), str) or not profile['public_key']:
-        raise LaunchError('PUBLIC_CONFIG', 'Profile needs the deployed public browser key (never a privileged key)')
+    if not isinstance(profile.get('public_key'), str) or not re.fullmatch(r'sb_publishable_[A-Za-z0-9_-]+', profile['public_key']):
+        raise LaunchError('PUBLIC_CONFIG', 'SeedMoney profile requires the deployed sb_publishable_ browser key; privileged keys are forbidden')
     provider_path = Path(profile['provider_file']).expanduser()
     if not provider_path.is_absolute():
         provider_path = root / provider_path
@@ -56,5 +56,17 @@ def validate(root, program_name, model=None):
     provider = {**provider, 'model': profile['model']}
     scope = (root / 'programs' / program_name / 'scope.md').read_bytes()
     fingerprint = hashlib.sha256(json.dumps([program, profile, provider], sort_keys=True).encode() + scope).hexdigest()
-    return {'program': program, 'profile': profile, 'provider': provider, 'window_end': end.timestamp(), 'fingerprint': fingerprint}
+    return {'program': program, 'profile': profile, 'provider': provider, 'window_end': end.timestamp(),
+        'fingerprint': fingerprint, 'scope_sha256': hashlib.sha256(scope).hexdigest()}
+
+
+def validate_snapshot(job, settings):
+    """Check the compiled job, not just source files that can change during setup."""
+    import configure
+    expected = configure.build_roe(settings['program'], dt.datetime.now(dt.timezone.utc))
+    expected['engagement_name'] = job.engagement
+    if (json.loads((job.directory/'program.json').read_text()) != settings['program']
+            or hashlib.sha256((job.workspace/'scope.md').read_bytes()).hexdigest() != settings['scope_sha256']
+            or json.loads((job.workspace/'plan/roe.json').read_text()) != expected):
+        raise LaunchError('POLICY_CHANGED', 'Compiled job scope differs from the approved launch snapshot; no submission attempted')
 

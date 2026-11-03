@@ -12,6 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import jobs
 from start import Actions, LaunchError, STAGES, launch
 from launch_fixture import provision
+from launch_policy import validate
 
 
 class FakeActions(Actions):
@@ -167,3 +168,38 @@ class StartTests(unittest.TestCase):
                 return_value=subprocess.CompletedProcess([],0,'stopped','')) as run,patch.object(actions,'log_output',side_effect=OSError('disk full')):
             actions.cleanup()
         self.assertEqual(run.call_args.args[0][-1],'stop')
+
+    def real_actions(self):
+        source=Path(__file__).resolve().parents[1]/'deployment/gateways/seedmoney_readonly.py'
+        directory=self.root/'deployment/gateways';directory.mkdir(parents=True)
+        (directory/source.name).write_bytes(source.read_bytes())
+        logs=self.root/'real-action-logs';logs.mkdir()
+        actions=Actions(self.root,logs)
+        actions.job=jobs.create(self.root,'fixture','real-action-job')
+        actions.settings=validate(self.root,'fixture')
+        actions.configure()
+        return actions
+
+    def test_submit_rejects_modified_job_scope_before_arming(self):
+        actions=self.real_actions()
+        (actions.job.workspace/'scope.md').write_text('Expanded scope after approval')
+        with patch.object(actions,'command') as command:
+            with self.assertRaises(LaunchError) as caught:actions.submit()
+        self.assertEqual(caught.exception.code,'POLICY_CHANGED')
+        self.assertFalse((actions.job.directory/'gateway/launch-deadline.json').exists())
+        command.assert_not_called()
+
+    def test_submit_rejects_foreign_acknowledgement(self):
+        actions=self.real_actions()
+        with patch.object(actions,'command',return_value=json.dumps({'status':'submitted',
+                'job_id':'other-job','workflow_id':'megatron-launch-other-job'})):
+            with self.assertRaises(LaunchError) as caught:actions.submit()
+        self.assertEqual(caught.exception.code,'SUBMISSION_UNCERTAIN')
+
+    def test_submit_accepts_only_own_job_and_workflow(self):
+        actions=self.real_actions()
+        expected={'status':'submitted','job_id':actions.job.id,'workflow_id':'megatron-launch-'+actions.job.id}
+        with patch.object(actions,'command',return_value=json.dumps(expected)) as command:
+            result=actions.submit()
+        self.assertEqual(result['job_id'],actions.job.id)
+        self.assertEqual(command.call_count,1)

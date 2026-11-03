@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STAGES = ['validate', 'images', 'configure', 'services', 'stack', 'preflight', 'gateway', 'submit']
 
 
-from launch_policy import LaunchError, validate
+from launch_policy import LaunchError, validate, validate_snapshot
 
 
 class Actions:
@@ -114,6 +114,7 @@ class Actions:
     def configure(self):
         with contextlib.redirect_stdout(io.StringIO()):
             configure.configure_job(self.job, provider=self.settings['provider'])
+        validate_snapshot(self.job, self.settings)
         launch_gateway.prepare(self.job, self.settings['profile'], self.settings['provider'])
         approve.approve(self.job.workspace / '.red-approved', self.job.workspace / 'plan/roe.json')
 
@@ -138,12 +139,14 @@ class Actions:
         current = validate(self.root, self.job.program, self.settings['provider']['model'])
         if current['fingerprint'] != self.settings['fingerprint']:
             raise LaunchError('POLICY_CHANGED', 'Program, scope, provider or limits changed during setup; no submission attempted')
+        validate_snapshot(self.job, self.settings)
         limits = self.settings['profile']['limits']
         deadline = launch_gateway.arm(self.job, limits['max_seconds'], self.settings['window_end'])
         args = [str(self.root / '.local/temporal-venv/bin/python'), 'scripts/temporal_jobs.py', 'start', '--job', self.job.id,
             '--max-seconds', str(limits['max_seconds']), '--stall-seconds', str(limits['stall_seconds']), '--poll-seconds', str(limits['poll_seconds'])]
         output = json.loads(self.command(args, timeout=15))
-        if output.get('status') != 'submitted':
+        if (output.get('status') != 'submitted' or output.get('job_id') != self.job.id
+                or output.get('workflow_id') != 'megatron-launch-' + self.job.id):
             raise LaunchError('SUBMISSION_UNCERTAIN', 'Fresh submission was not acknowledged; inspect saved workflow identity before any retry')
         return {**output, 'deadline': deadline}
 

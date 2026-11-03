@@ -42,3 +42,9 @@ class LaunchPolicyTests(unittest.TestCase):
         first=validate(self.root,'fixture')['fingerprint']
         (self.root/'programs/fixture/scope.md').write_text('Changed operator scope')
         self.assertNotEqual(first,validate(self.root,'fixture')['fingerprint'])
+
+    def test_privileged_browser_key_is_rejected(self):
+        self.profile['public_key']='sb_secret_synthetic'
+        jobs.atomic_json(self.root/'.local/launch-profiles/fixture.json',self.profile)
+        with self.assertRaises(LaunchError) as caught:validate(self.root,'fixture')
+        self.assertEqual(caught.exception.code,'PUBLIC_CONFIG')

@@ -13,7 +13,7 @@ def provision(root):
         'window':{'start':str(now),'end':str(now+dt.timedelta(days=1))},
         'rate_limits':{'max_concurrent_connections':1,'min_inter_request_delay_ms':1000}}
     profile = {'gateway':'seedmoney-readonly','model':'fixture-glm',
-        'provider_file':'.local/secrets/provider.json','public_key':'synthetic-public-key',
+        'provider_file':'.local/secrets/provider.json','public_key':'sb_publishable_synthetic',
         'limits':{'max_model_calls':50,'max_target_requests':80,'max_donor_reads':3,
             'max_seconds':900,'stall_seconds':240,'poll_seconds':10}}
     jobs.atomic_json(root/'programs/fixture/program.json',program)
