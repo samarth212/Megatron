@@ -1,6 +1,6 @@
-# megatron
+# Megatron
 
-> quiet until it finds something.
+> leader of the [Decepticons](https://github.com/samarth212/Decepticon) ;)
 
 Temporal keeps the job alive. A modified Decepticon does the hunting.
 Separate agents investigate, reproduce, and write up what survived scrutiny.
@@ -9,7 +9,6 @@ Separate agents investigate, reproduce, and write up what survived scrutiny.
 scope → investigate → verify → report → you
 ```
 
-bring a target you own. leave with receipts.
 
 ## wake it up
 
