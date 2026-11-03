@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 import subprocess
+import signal
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -38,3 +40,44 @@ class StartCliTests(unittest.TestCase):
                 self.assertEqual(start.main(),1)
             result=json.loads(err.getvalue())
             self.assertEqual(result['code'],'AUTHORIZATION_WINDOW')
+
+    def test_sigterm_records_interruption_and_runs_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);provision(root)
+            source=Path(__file__).resolve().parents[1]
+            code='''import sys,time
+from pathlib import Path
+sys.path.insert(0,sys.argv[1]+'/scripts')
+sys.path.insert(0,sys.argv[1]+'/tests')
+import start
+from test_start import FakeActions
+root=Path(sys.argv[2])
+class WaitingActions(FakeActions):
+    def preflight(self):
+        (root/'ready').write_text('ready')
+        time.sleep(60)
+    def cleanup(self):
+        (root/'cleaned').write_text('cleaned')
+original=start.launch
+start.launch=lambda root,**kwargs: original(root,actions_factory=WaitingActions,**kwargs)
+start.ROOT=root
+sys.argv=['start','--program','fixture','--approve','--request-id','signal-request']
+raise SystemExit(start.main())
+'''
+            process=subprocess.Popen([sys.executable,'-c',code,str(source),str(root)],
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                until=time.monotonic()+5
+                while not (root/'ready').exists() and process.poll() is None and time.monotonic()<until:
+                    time.sleep(.01)
+                self.assertTrue((root/'ready').exists())
+                process.send_signal(signal.SIGTERM)
+                process.communicate(timeout=5)
+                self.assertEqual(process.returncode,130)
+                self.assertTrue((root/'cleaned').exists())
+                saved=json.loads((root/'.local/launches/signal-request/result.json').read_text())
+                self.assertEqual(saved['code'],'LAUNCH_INTERRUPTED')
+                self.assertEqual(saved['cleanup'],'job_stack_stopped')
+            finally:
+                if process.poll() is None:process.kill()
+                process.communicate()

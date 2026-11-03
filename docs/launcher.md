@@ -51,12 +51,18 @@ SeedMoney read-only gateway only; unsupported programs fail instead of launching
 with unrestricted live networking. The legacy lab commands remain available.
 
 The fixed gateway retains allowlisted GET/HEAD, one upstream request at a time,
-one request per second, presence-only donor filtering, redaction, all-role model
+at most one request per second (and honors slower program pacing), presence-only donor filtering, redaction, all-role model
 request counting and output-token limits. Both gateway and model forwarding stay
 unarmed during preparation. The deadline is created once immediately before
 submission and cannot exceed the approved program window. Restarts preserve
 counters; rerunning setup cannot reset them. Startup probes use denied routes or
 local metadata and do not forward upstream requests.
+
+The browser-key field accepts the supported `sb_publishable_` key format; it
+rejects privileged keys. Backend rows with unexpected fields or shapes are withheld
+instead of passing through unredacted. Donor limits cover public credentials in
+either the API-key or authorization header. Actual counter mounts, compiled scope,
+gateway limits and provider routing are checked against the approved job snapshot.
 
 ## Progress and errors
 
@@ -76,6 +82,12 @@ need attention. An image error requires a rebuild; stale worker diagnostics requ
 stopping the old worker before rerunning. A failed gateway or preflight check never
 submits the swarm. After stack startup, failure attempts to stop only that job's
 stack and records whether cleanup was confirmed. Evidence and volumes are retained.
+
+Ctrl-C and SIGTERM also attempt to stop this job's stack and save an interrupted
+result; logging failure cannot prevent the stop attempt. A forced SIGKILL cannot
+run cleanup: inspect the recorded job and workflow rather than rerunning the same
+request. Losing a frontend/output observer does not cancel an authorized launch;
+the private request journal remains the source of submission identity.
 
 `submitted` means Temporal accepted the workflow, not that the investigation
 finished. Use the printed `make status`, `make result` and `make stop` commands.
