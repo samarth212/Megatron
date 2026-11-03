@@ -35,7 +35,10 @@ class MonitorTests(unittest.TestCase):
         self.stops=[]
         def interrupt(job,handles):
             self.stops.append((job.id,handles.run_id));return {'run_id':handles.run_id,'status':'interrupted'}
-        self.monitor=Monitor(self.root,fetch=fetch,interrupt=interrupt)
+        self.fences=[];self.halts=[]
+        def fence(job,handles):self.fences.append(job.id)
+        def halt(job,handles):self.halts.append(job.id);return True
+        self.monitor=Monitor(self.root,fetch=fetch,interrupt=interrupt,fence=fence,halt=halt)
 
     def report(self,job):
         (job.workspace/'report').mkdir(parents=True,exist_ok=True)
@@ -126,9 +129,47 @@ class MonitorTests(unittest.TestCase):
             jobs.atomic_json(marker,{**record,key:value})
             self.assertIsNone(self.monitor.poll(self.handles).failure_reason)
 
-    def test_stop_is_not_confirmed_while_saved_run_is_still_active(self):
-        self.monitor.interrupt=lambda job,handles:{'run_id':handles.run_id,'status':'running'}
+    def test_parent_interruption_does_not_confirm_running_children_stopped(self):
+        self.monitor.halt=lambda job,handles:False
         self.assertFalse(self.monitor.stop(self.handles).stopped)
+
+    def test_unavailable_parent_api_does_not_prevent_child_shutdown(self):
+        def unavailable(*_):raise RuntimeError('API unavailable')
+        self.monitor.interrupt=unavailable
+        self.assertTrue(self.monitor.stop(self.handles).stopped)
+        self.assertEqual(self.fences,[self.a.id]);self.assertEqual(self.halts,[self.a.id])
+
+    def test_child_activity_advances_progress_without_parent_checkpoint(self):
+        first=self.monitor.poll(self.handles).progress
+        path=self.a.workspace/'events.jsonl'
+        path.write_text('{"type":"llm.response","agent":"verifier"}\n')
+        second=self.monitor.poll(self.handles).progress
+        self.assertNotEqual(first,second)
+        path.touch()
+        self.assertEqual(second,self.monitor.poll(self.handles).progress)
+        (self.b.workspace/'events.jsonl').write_text('other job progress')
+        self.assertEqual(second,self.monitor.poll(self.handles).progress)
+
+    def test_stop_fences_before_soft_cancel_and_verifies_runtime_exit(self):
+        order=[]
+        self.monitor.fence=lambda *_:order.append('fence')
+        self.monitor.interrupt=lambda *_:order.append('interrupt') or {'run_id':self.handles.run_id,'status':'running'}
+        self.monitor.halt=lambda *_:order.append('halt') or True
+        self.assertTrue(self.monitor.stop(self.handles).stopped)
+        self.assertEqual(order,['fence','interrupt','halt'])
+        record=json.loads((self.a.supervisor/'stop-confirmation.json').read_text())
+        self.assertTrue(record['runtime_stopped']);self.assertFalse(record['parent_terminal'])
+
+    def test_counter_activity_advances_progress_without_parent_events(self):
+        first=self.monitor.poll(self.handles).progress
+        jobs.atomic_json(self.a.directory/'gateway/state/model-counts.json',{'forwarded':1,'blocked':0})
+        self.assertNotEqual(first,self.monitor.poll(self.handles).progress)
+
+    def test_progress_does_not_read_symlinks_outside_the_job(self):
+        first=self.monitor.poll(self.handles).progress
+        external=self.root/'other-events';external.write_text('not this job')
+        (self.a.workspace/'events.jsonl').symlink_to(external)
+        self.assertEqual(first,self.monitor.poll(self.handles).progress)
 
     def test_actual_stop_script_targets_saved_run_even_when_latest_is_different(self):
         runs=types.SimpleNamespace(get=AsyncMock(side_effect=[
@@ -140,5 +181,5 @@ class MonitorTests(unittest.TestCase):
         output=io.StringIO()
         with patch.dict(sys.modules,{'control':control}),patch.object(sys,'argv',['stop',json.dumps(asdict(self.handles))]),contextlib.redirect_stdout(output):
             exec(STOP_SCRIPT,{})
-        runs.cancel.assert_awaited_once_with(self.handles.thread_id,self.handles.run_id,wait=True,action='interrupt')
+        runs.cancel.assert_awaited_once_with(self.handles.thread_id,self.handles.run_id,wait=False,action='interrupt')
         self.assertEqual(json.loads(output.getvalue())['status'],'interrupted')
