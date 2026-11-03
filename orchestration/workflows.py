@@ -60,8 +60,8 @@ class RunEngagement:
         verified_stop=workflow.patched('verify-job-runtime-stop-v1')
         try:
             result=await workflow.execute_activity('stop_decepticon',self.handles,result_type=StopResult,
-                start_to_close_timeout=timedelta(seconds=60 if verified_stop else 30),
-                schedule_to_close_timeout=timedelta(seconds=180 if verified_stop else 90),
+                start_to_close_timeout=timedelta(seconds=120 if verified_stop else 30),
+                schedule_to_close_timeout=timedelta(seconds=360 if verified_stop else 90),
                 retry_policy=RetryPolicy(maximum_attempts=3))
             confirmed=result.stopped
         except ActivityError:
