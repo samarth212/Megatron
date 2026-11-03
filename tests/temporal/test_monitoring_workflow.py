@@ -38,10 +38,12 @@ class MonitoringWorkflowTests(unittest.IsolatedAsyncioTestCase):
             if handles.job_id=='job-interrupted-alive':return RunSnapshot('interrupted','a'*64)
             if handles.job_id=='job-planning':
                 return RunSnapshot('error','a'*64,failure_reason='Planning cutoff: stopped after 8 planning calls without a successful specialist dispatch or new saved evidence')
+            if handles.job_id=='job-negative':
+                return RunSnapshot('success','b'*64,['job-negative/report/draft.md'],[],completion_disposition='scope_complete')
             if handles.job_id=='job-incomplete':return RunSnapshot('success','a'*64)
             if handles.job_id=='job-unreachable':raise ApplicationError('synthetic read failure',non_retryable=True)
             if handles.job_id in self.complete:
-                return RunSnapshot('success','b'*64,[handles.job_id+'/report/draft.md'],[handles.job_id+'/findings/FIND-001.md'])
+                return RunSnapshot('success','b'*64,[handles.job_id+'/report/draft.md'],[handles.job_id+'/findings/FIND-001.md'],completion_disposition='goal_met')
             digest=f'{self.polls[handles.job_id]:064x}' if handles.job_id in ('job-deadline','job-child-progress') else 'a'*64
             return RunSnapshot('running',digest)
 
@@ -138,3 +140,13 @@ class MonitoringWorkflowTests(unittest.IsolatedAsyncioTestCase):
             result=await asyncio.wait_for(handle.result(),10)
         self.assertEqual(result.status,'ready_for_review')
         self.assertNotIn('job-child-progress',self.stops)
+
+    async def test_bounded_negative_scope_is_not_a_verified_goal(self):
+        async with self.worker():
+            handle=await self.start('job-negative')
+            result=await asyncio.wait_for(handle.result(),10)
+            history=await handle.fetch_history()
+        self.assertEqual(result.status,'completed_scope')
+        self.assertEqual(result.findings,[])
+        self.assertEqual(result.reports,['job-negative/report/draft.md'])
+        await Replayer(workflows=[RunEngagement]).replay_workflow(history)
