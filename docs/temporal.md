@@ -85,6 +85,18 @@ Polling holds the controller lock only for local validation, not during SDK or
 Docker reads. Temporary lock contention is retryable. Stopping the exact saved
 run does not require that lock, so a stuck poll cannot block cancellation.
 
+Progress includes job-local child event bytes and gateway counters, so long
+specialist tasks do not look stalled just because parent messages have not yet
+checkpointed. Touching an unchanged event file does not count as progress.
+
+Stop first fences model/target access, then requests parent cancellation and
+stops the job's isolated containers, including child tools. Confirmation requires
+checking container exit; parent `interrupted` is not sufficient. Container labels
+and full IDs bind shutdown to this job. Evidence and volumes are preserved, and
+the stop marker prevents rearming a stopped job. Failure to verify exit returns
+`needs_attention` with `stop_confirmed: false`. The live SDK endpoint is unavailable
+after runtime shutdown; saved logs, artifacts and Temporal results remain local.
+
 - `ready_for_review`: the run succeeded and its own saved report and verified
   finding markers were found. Result paths are relative to the repository root.
 - `failed`, `timeout`, or `interrupted`: Decepticon ended with that outcome.

@@ -37,7 +37,7 @@ Program scope and authorization remain in `programs/<name>/program.json` and
     "max_model_calls": 50,
     "max_target_requests": 80,
     "max_donor_reads": 3,
-    "max_seconds": 900,
+    "max_seconds": 2700,
     "stall_seconds": 240,
     "poll_seconds": 10
   }
@@ -106,6 +106,18 @@ A failed or interrupted request cannot be rerun under the same ID. If submission
 was uncertain, inspect its exact saved job/workflow before any new attempt; the
 launcher records `submission_may_have_started` and attempts to stop its stack.
 Never use another request ID to bypass an exhausted allowance in an existing job.
+
+The configured SeedMoney duration is 45 minutes for fresh jobs. The 50-model-call,
+80-target-request and 3-donor-read caps remain unchanged; the first limit reached
+stops further forwarding. The four-minute no-progress cutoff also remains, but
+it now observes child-agent events and gateway counters during running tasks.
+Existing jobs retain their original deadlines and counters.
+
+On a stall, timeout, interruption or failed run, the worker fences external calls,
+requests cancellation and stops the isolated job containers. It verifies their
+actual exit before setting `stop_confirmed`. A terminal parent API status alone
+is insufficient. `supervisor/stop-confirmation.json` records the runtime check.
+Logs/evidence/volumes are retained; stopped jobs cannot rearm their gateways.
 
 `scripts.start.launch(...)` accepts structured arguments and an event callback.
 A future authenticated frontend can call that same pipeline, supply a request ID

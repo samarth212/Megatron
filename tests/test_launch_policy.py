@@ -48,3 +48,13 @@ class LaunchPolicyTests(unittest.TestCase):
         jobs.atomic_json(self.root/'.local/launch-profiles/fixture.json',self.profile)
         with self.assertRaises(LaunchError) as caught:validate(self.root,'fixture')
         self.assertEqual(caught.exception.code,'PUBLIC_CONFIG')
+
+    def test_45_minute_duration_does_not_increase_request_caps(self):
+        self.profile['limits']['max_seconds']=2700
+        jobs.atomic_json(self.root/'.local/launch-profiles/fixture.json',self.profile)
+        result=validate(self.root,'fixture')
+        self.assertEqual(result['profile']['limits']['max_seconds'],2700)
+        self.assertEqual(result['profile']['limits']['max_model_calls'],50)
+        self.profile['limits']['max_seconds']=2701
+        jobs.atomic_json(self.root/'.local/launch-profiles/fixture.json',self.profile)
+        with self.assertRaises(LaunchError):validate(self.root,'fixture')
