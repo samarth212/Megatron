@@ -65,12 +65,24 @@ class GatewayPreparationTests(unittest.TestCase):
                 networks=[self.job.project+'_labnet',self.job.project+'_gateway-egress'] if target else [self.job.project+'_control']
                 return json.dumps([{'State':{'Running':True},'NetworkSettings':{'Networks':dict.fromkeys(networks,{})},
                     'HostConfig':{'PortBindings':{},'ReadonlyRootfs':True},'Config':{'Image':launch_gateway.IMAGE},
-                    'Mounts':[{'Destination':'/config','Source':str(self.job.directory/'gateway'),'RW':False}]}])
+                    'Mounts':[{'Destination':'/config','Source':str(self.job.directory/'gateway'),'RW':False},
+                        {'Destination':'/state','Source':str(self.job.directory/'gateway/state'),'RW':True}]}])
             return json.dumps({'write_methods_blocked':True})
         result=launch_gateway.verify(self.job,command)
         self.assertTrue(result['write_methods_blocked'])
         self.assertFalse((self.job.directory/'gateway/launch-deadline.json').exists())
         self.assertTrue((self.job.evidence/'gateway-preflight.json').exists())
+
+    def test_counter_volume_from_another_job_is_rejected(self):
+        launch_gateway.prepare(self.job,self.settings['profile'],self.settings['provider'])
+        def command(args,**kwargs):
+            return json.dumps([{'State':{'Running':True},'NetworkSettings':{'Networks':{
+                self.job.project+'_labnet':{},self.job.project+'_gateway-egress':{}}},
+                'HostConfig':{'PortBindings':{},'ReadonlyRootfs':True},'Config':{'Image':launch_gateway.IMAGE},
+                'Mounts':[{'Destination':'/config','Source':str(self.job.directory/'gateway'),'RW':False},
+                    {'Destination':'/state','Source':str(self.root/'another-job/state'),'RW':True}]}])
+        with self.assertRaisesRegex(ValueError,'counters'):
+            launch_gateway.verify(self.job,command)
 
     @unittest.skipUnless(shutil.which('docker'),'Docker CLI not installed')
     def test_real_compose_merge_keeps_targetnet_internal_and_model_proxy(self):

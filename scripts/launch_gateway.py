@@ -74,6 +74,9 @@ def verify(job, command):
         if not any(m['Destination']=='/config' and not m['RW']
                    and mount_source_matches(m['Source'],job.directory/'gateway') for m in info['Mounts']):
             raise ValueError('Gateway does not mount this job configuration read-only')
+        if not any(m['Destination']=='/state' and m['RW']
+                   and mount_source_matches(m['Source'],job.directory/'gateway/state') for m in info['Mounts']):
+            raise ValueError('Gateway does not persist counters in this job state directory')
     for network in ['labnet', 'targetnet']:
         info = json.loads(command(['docker', 'network', 'inspect', f'{job.project}_{network}']))[0]
         if not info['Internal']:
