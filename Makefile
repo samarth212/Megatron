@@ -53,6 +53,7 @@ test-runtime:
 	$(PYTHON) scripts/fork_source.py build --runtime-only
 	$(DOCKER) run --rm --network none --memory 768m --cap-drop ALL -v "$(CURDIR)/tests/runtime:/tests:ro" -v "$(CURDIR)/scripts:/repo/scripts:ro" megatron-langgraph:local-fork python -m unittest discover -s /tests -v
 	$(DOCKER) run --rm --network none --memory 512m --cap-drop ALL -e ADAPTER_TESTS=1 -e DECEPTICON_ENGAGEMENT=local-lab -v "$(CURDIR)/adapter:/adapter:ro" -v "$(CURDIR)/tests:/tests:ro" megatron-langgraph:local-fork python -m unittest discover -s /tests -p test_adapters.py -v
+	$(DOCKER) run --rm --network none --memory 768m --cap-drop ALL -v "$(CURDIR)/../Decepticon/packages/decepticon/tests:/fork-tests:ro" megatron-langgraph:local-fork sh -c 'cd /fork-tests && python -m unittest unit.test_fixed_flow unit.test_megatron_runtime unit.test_automatic_assessment unit.test_investigation_submission -v'
 
 TEMPORAL_PYTHON ?= .local/temporal-venv/bin/python
 .PHONY: temporal-worker temporal-start temporal-result temporal-status temporal-stop test-temporal
