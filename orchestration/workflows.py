@@ -57,10 +57,11 @@ class RunEngagement:
 
     async def _stop(self,status,reason):
         self.phase='stopping'
+        verified_stop=workflow.patched('verify-job-runtime-stop-v1')
         try:
             result=await workflow.execute_activity('stop_decepticon',self.handles,result_type=StopResult,
-                start_to_close_timeout=timedelta(seconds=30),
-                schedule_to_close_timeout=timedelta(seconds=90),
+                start_to_close_timeout=timedelta(seconds=60 if verified_stop else 30),
+                schedule_to_close_timeout=timedelta(seconds=180 if verified_stop else 90),
                 retry_policy=RetryPolicy(maximum_attempts=3))
             confirmed=result.stopped
         except ActivityError:
@@ -106,8 +107,13 @@ class RunEngagement:
                 if snapshot.reports and snapshot.findings:
                     return self._result('ready_for_review','Saved report and finding markers are ready for human review',
                         reports=snapshot.reports,findings=snapshot.findings)
+                if workflow.patched('contain-terminal-runtime-v1'):
+                    return await self._stop('needs_attention','Run finished without a saved report and verified finding markers')
                 return self._result('needs_attention','Run finished without a saved report and verified finding markers')
             if snapshot.status in ('error','timeout','interrupted'):
+                if workflow.patched('contain-terminal-runtime-v1'):
+                    return await self._stop('failed' if snapshot.status=='error' else snapshot.status,
+                        snapshot.failure_reason or 'Decepticon run ended with status '+snapshot.status)
                 return self._result('failed' if snapshot.status=='error' else snapshot.status,
                     snapshot.failure_reason or 'Decepticon run ended with status '+snapshot.status,stop_confirmed=True)
             if snapshot.status not in ('pending','running'):

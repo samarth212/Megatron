@@ -35,19 +35,20 @@ class MonitoringWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(handles,self.handles[handles.job_id])
             self.seen.append(handles);self.polls[handles.job_id]+=1
             if handles.job_id=='job-error':return RunSnapshot('error','a'*64)
+            if handles.job_id=='job-interrupted-alive':return RunSnapshot('interrupted','a'*64)
             if handles.job_id=='job-planning':
                 return RunSnapshot('error','a'*64,failure_reason='Planning cutoff: stopped after 8 planning calls without a successful specialist dispatch or new saved evidence')
             if handles.job_id=='job-incomplete':return RunSnapshot('success','a'*64)
             if handles.job_id=='job-unreachable':raise ApplicationError('synthetic read failure',non_retryable=True)
             if handles.job_id in self.complete:
                 return RunSnapshot('success','b'*64,[handles.job_id+'/report/draft.md'],[handles.job_id+'/findings/FIND-001.md'])
-            digest=f'{self.polls[handles.job_id]:064x}' if handles.job_id=='job-deadline' else 'a'*64
+            digest=f'{self.polls[handles.job_id]:064x}' if handles.job_id in ('job-deadline','job-child-progress') else 'a'*64
             return RunSnapshot('running',digest)
 
         @activity.defn(name='stop_decepticon')
         async def stop(handles:LaunchResult)->StopResult:
             self.assertEqual(handles,self.handles[handles.job_id]);self.stops.append(handles.job_id)
-            return StopResult(handles.job_id!='job-stop-fails')
+            return StopResult(handles.job_id not in ('job-stop-fails','job-interrupted-alive'))
 
         self.activities=[launch,poll,stop]
 
@@ -110,18 +111,30 @@ class MonitoringWorkflowTests(unittest.IsolatedAsyncioTestCase):
             unreachable=await self.start('job-unreachable')
             stalled=await self.start('job-stalled',stall=1,maximum=5)
             deadline=await self.start('job-deadline',stall=2,maximum=2)
+            interrupted=await self.start('job-interrupted-alive')
             unconfirmed=await self.start('job-stop-fails')
             await self.wait_phase(unconfirmed,'waiting')
             await unconfirmed.signal(RunEngagement.request_stop)
             results=await asyncio.wait_for(asyncio.gather(*(handle.result() for handle in
-                [error,planning,incomplete,unreachable,stalled,deadline,unconfirmed])),15)
+                [error,planning,incomplete,unreachable,stalled,deadline,interrupted,unconfirmed])),15)
             history=await planning.fetch_history()
-        self.assertEqual([row.status for row in results],['failed','failed','needs_attention','needs_attention','stalled','timed_out','needs_attention'])
+        self.assertEqual([row.status for row in results],['failed','failed','needs_attention','needs_attention','stalled','timed_out','needs_attention','needs_attention'])
         self.assertEqual(results[0].reason,'Decepticon run ended with status error')
         self.assertIn('Planning cutoff: stopped after 8',results[1].reason)
         self.assertTrue(results[1].stop_confirmed)
         await Replayer(workflows=[RunEngagement]).replay_workflow(history)
         self.assertFalse(results[-1].stop_confirmed)
         self.assertIn('could not confirm',results[-1].reason)
-        self.assertCountEqual(self.stops,['job-unreachable','job-stalled','job-deadline','job-stop-fails'])
+        self.assertFalse(results[-2].stop_confirmed)
+        self.assertCountEqual(self.stops,['job-error','job-planning','job-incomplete','job-unreachable','job-stalled','job-deadline','job-interrupted-alive','job-stop-fails'])
         self.assertTrue(all(count==1 for count in self.launches.values()))
+
+    async def test_child_progress_keeps_job_alive_until_report(self):
+        async with self.worker():
+            handle=await self.start('job-child-progress',stall=2,maximum=12)
+            while self.polls['job-child-progress']<4:
+                await asyncio.sleep(.1)
+            self.complete.add('job-child-progress')
+            result=await asyncio.wait_for(handle.result(),10)
+        self.assertEqual(result.status,'ready_for_review')
+        self.assertNotIn('job-child-progress',self.stops)
