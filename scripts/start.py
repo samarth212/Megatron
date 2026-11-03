@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -85,10 +86,12 @@ class Actions:
         reader.start()
         try:
             process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             process.kill()
             process.wait()
             reader.join(timeout=3)
+            if isinstance(error, KeyboardInterrupt):
+                raise
             raise LaunchError('COMMAND_TIMEOUT', 'Startup command timed out; inspect commands.log') from None
         reader.join(timeout=3)
         if process.returncode:
@@ -145,7 +148,15 @@ class Actions:
         return {**output, 'deadline': deadline}
 
     def cleanup(self):
-        self.command(jobs.compose(self.job) + ['stop'], job=self.job, timeout=45)
+        # Stopping must work even when the diagnostics disk is full/unwritable.
+        result = subprocess.run(jobs.compose(self.job) + ['stop'], cwd=self.root,
+            env=jobs.deployment_environment(self.job), capture_output=True, text=True, timeout=45)
+        try:
+            self.log_output(result.stdout + '\n' + result.stderr)
+        except OSError:
+            pass
+        if result.returncode:
+            raise LaunchError('CLEANUP_FAILED', 'Could not confirm that the job stack stopped')
 
 
 def launch(root, *, program, model=None, approved=False, request_id=None, emit=None, actions_factory=Actions):
@@ -154,6 +165,19 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
     directory = root / '.local/launches' / request_id
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     emit = emit or (lambda event: print(json.dumps(event), flush=True))
+
+    def publish(payload):
+        # A disconnected UI/output pipe is not a request to cancel durable work.
+        try:
+            emit(payload)
+        except Exception as error:
+            try:
+                path = directory / 'observer-errors.log'
+                with path.open('a') as output:
+                    os.chmod(path, 0o600)
+                    output.write(type(error).__name__ + '\n')
+            except OSError:
+                pass
     request = {'program': program, 'model': model, 'approved': approved}
     import fcntl
     with (directory / 'request.lock').open('a') as lock:
@@ -167,7 +191,7 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
             if saved['request'] != request:
                 raise LaunchError('REQUEST_CONFLICT', 'Request ID belongs to different launch parameters')
             if saved['phase'] == 'submitted':
-                emit(saved['result'])
+                publish(saved['result'])
                 return saved['result']
             raise LaunchError('REQUEST_INCOMPLETE', 'Previous request did not complete; inspect its logs and saved job. It will not be relaunched')
         record = {'request_id': request_id, 'request': request, 'phase': 'starting'}
@@ -183,12 +207,12 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
             with (directory / 'events.jsonl').open('a') as output:
                 os.chmod(directory / 'events.jsonl', 0o600)
                 output.write(json.dumps(entry) + '\n')
-            emit(entry)
+            publish(entry)
 
         try:
             event('started')
             actions.settings = validate(root, program, model)
-            if not approved:
+            if approved is not True:
                 raise LaunchError('APPROVAL_REQUIRED', 'Read the program scope and launch profile, then rerun with --approve to authorize this fresh bounded job')
             event('passed')
             for stage in STAGES[1:]:
@@ -214,27 +238,37 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
                     f'python3 scripts/stack.py --job {job.id} logs -f --tail 100 langgraph target-readonly model-cap']}
             record.update(phase='submitted', result=result)
             jobs.atomic_json(receipt, record)
-            emit(result)
+            publish(result)
             return result
-        except Exception as error:
-            code = error.code if isinstance(error, LaunchError) else 'STAGE_FAILED'
-            message = str(error) if isinstance(error, LaunchError) else f'{type(error).__name__} during {stage}; inspect commands.log and configuration'
-            if not isinstance(error, LaunchError):
-                actions.log_output(traceback.format_exc())
-            event('failed', code=code, message=message, diagnostics=str(directory / 'commands.log'))
+        except (Exception, KeyboardInterrupt) as error:
+            code = 'LAUNCH_INTERRUPTED' if isinstance(error, KeyboardInterrupt) else getattr(error, 'code', 'STAGE_FAILED')
+            message = ('Launch interrupted; inspect the recorded cleanup result' if isinstance(error, KeyboardInterrupt)
+                else str(error) if isinstance(error, LaunchError)
+                else f'{type(error).__name__} during {stage}; inspect commands.log and configuration')
             cleanup = 'not_needed'
             if stack_started:
                 try:
                     actions.cleanup()
                     cleanup = 'job_stack_stopped'
-                except Exception:
+                except (Exception, KeyboardInterrupt):
                     cleanup = 'unconfirmed_stop_required'
+            # Diagnostics are best effort after cleanup, never its prerequisite.
+            try:
+                if not isinstance(error, LaunchError):
+                    actions.log_output(traceback.format_exc())
+                event('failed', code=code, message=message)
+            except OSError:
+                pass
             record.update(phase='failed', stage=stage, code=code, message=message, cleanup=cleanup,
                 submission_may_have_started=stage == 'submit')
-            jobs.atomic_json(receipt, record)
-            emit({'status': 'failed', 'request_id': request_id, 'job_id': record.get('job_id'),
+            try:
+                jobs.atomic_json(receipt, record)
+                journal_saved = True
+            except OSError:
+                journal_saved = False
+            publish({'status': 'failed', 'request_id': request_id, 'job_id': record.get('job_id'),
                 'stage': stage, 'code': code, 'message': message, 'cleanup': cleanup,
-                'submission_may_have_started': stage == 'submit', 'logs': str(directory)})
+                'submission_may_have_started': stage == 'submit', 'journal_saved': journal_saved, 'logs': str(directory)})
             raise LaunchError(code, message) from None
 
 
@@ -246,6 +280,11 @@ def main():
     parser.add_argument('--request-id', help='Idempotency key for UI/CLI retries; never reset a failed or submitted request')
     parser.add_argument('--check', action='store_true', help='Validate policy locally without creating a job, starting services or making requests')
     args = parser.parse_args()
+    # SIGTERM should follow the same cleanup path as Ctrl-C. SIGKILL cannot be handled.
+    previous = signal.getsignal(signal.SIGTERM)
+    def terminate(_signum, _frame):
+        raise KeyboardInterrupt()
+    signal.signal(signal.SIGTERM, terminate)
     try:
         if args.check:
             settings = validate(ROOT, args.program, args.model)
@@ -256,7 +295,9 @@ def main():
     except Exception as error:
         print(json.dumps({'status': 'failed', 'code': getattr(error, 'code', 'CONFIG_INVALID'),
             'message': str(error) if isinstance(error, LaunchError) else 'Invalid or missing local launch configuration; inspect the profile and provider file'}), file=sys.stderr)
-        return 1
+        return 130 if getattr(error, 'code', None) == 'LAUNCH_INTERRUPTED' else 1
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     return 0
 
 

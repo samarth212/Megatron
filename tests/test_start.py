@@ -1,11 +1,12 @@
 """Exercise the launcher pipeline without Docker, providers, or target traffic."""
 import json
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import jobs
@@ -31,6 +32,17 @@ class FakeActions(Actions):
     def gateway(self):return self.step('gateway')
     def submit(self):return self.step('submit')
     def cleanup(self):return self.step('cleanup')
+
+
+class InterruptedActions(FakeActions):
+    def preflight(self):
+        self.calls.append('preflight')
+        raise KeyboardInterrupt()
+
+
+class BrokenDiagnosticsActions(FakeActions):
+    def preflight(self):raise RuntimeError('Synthetic preflight crash')
+    def log_output(self,text):raise OSError('Synthetic full disk')
 
 
 class StartTests(unittest.TestCase):
@@ -106,3 +118,52 @@ class StartTests(unittest.TestCase):
         text=(directory/'commands.log').read_text()
         self.assertIn('startup [REDACTED] failure',text)
         self.assertNotIn('synthetic-secret-key',text)
+
+    def test_interrupt_stops_own_stack_and_records_failure(self):
+        try:
+            with self.assertRaises(LaunchError) as caught:
+                launch(self.root,program='fixture',approved=True,request_id='interrupted-run',
+                    emit=self.events.append,actions_factory=InterruptedActions)
+        except KeyboardInterrupt:
+            self.fail('Interrupt escaped without cleaning up the job')
+        self.assertEqual(caught.exception.code,'LAUNCH_INTERRUPTED')
+        self.assertIn('cleanup',FakeActions.calls)
+        saved=json.loads((self.root/'.local/launches/interrupted-run/result.json').read_text())
+        self.assertEqual(saved['cleanup'],'job_stack_stopped')
+
+    def test_diagnostic_write_failure_cannot_prevent_cleanup(self):
+        with self.assertRaises((LaunchError,OSError)):
+            launch(self.root,program='fixture',approved=True,request_id='broken-diagnostics',
+                emit=self.events.append,actions_factory=BrokenDiagnosticsActions)
+        self.assertIn('cleanup',FakeActions.calls)
+
+    def test_disconnected_observer_does_not_cancel_a_submission(self):
+        def emit(event):raise OSError('Synthetic client disconnected')
+        result=launch(self.root,program='fixture',approved=True,request_id='observer-disconnect',
+            emit=emit,actions_factory=FakeActions)
+        self.assertEqual(result['status'],'submitted')
+        self.assertNotIn('cleanup',FakeActions.calls)
+
+    def test_truthy_approval_string_does_not_authorize_a_run(self):
+        with self.assertRaises(LaunchError) as caught:
+            launch(self.root,program='fixture',approved='false',emit=self.events.append,actions_factory=FakeActions)
+        self.assertEqual(caught.exception.code,'APPROVAL_REQUIRED')
+        self.assertEqual(FakeActions.calls,[])
+
+    def test_interrupt_terminates_startup_subprocess_before_cleanup(self):
+        directory=self.root/'interrupted-process';directory.mkdir()
+        actions=Actions(self.root,directory)
+        process=Mock(stdout=io.StringIO(''))
+        process.wait.side_effect=[KeyboardInterrupt(),0]
+        with patch('start.subprocess.Popen',return_value=process):
+            with self.assertRaises(KeyboardInterrupt):actions.command(['synthetic'],live=True)
+        process.kill.assert_called_once()
+
+    def test_real_cleanup_does_not_depend_on_writable_diagnostics(self):
+        directory=self.root/'cleanup-logs';directory.mkdir()
+        actions=Actions(self.root,directory)
+        actions.job=jobs.create(self.root,'fixture','cleanup-job')
+        with patch('start.jobs.deployment_environment',return_value={}),patch('start.subprocess.run',
+                return_value=subprocess.CompletedProcess([],0,'stopped','')) as run,patch.object(actions,'log_output',side_effect=OSError('disk full')):
+            actions.cleanup()
+        self.assertEqual(run.call_args.args[0][-1],'stop')
