@@ -139,7 +139,7 @@ class Actions:
         current = validate(self.root, self.job.program, self.settings['provider']['model'])
         if current['fingerprint'] != self.settings['fingerprint']:
             raise LaunchError('POLICY_CHANGED', 'Program, scope, provider or limits changed during setup; no submission attempted')
-        validate_snapshot(self.job, self.settings)
+        validate_snapshot(self.job, self.settings, gateway=True)
         limits = self.settings['profile']['limits']
         deadline = launch_gateway.arm(self.job, limits['max_seconds'], self.settings['window_end'])
         args = [str(self.root / '.local/temporal-venv/bin/python'), 'scripts/temporal_jobs.py', 'start', '--job', self.job.id,

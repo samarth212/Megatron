@@ -60,7 +60,7 @@ def validate(root, program_name, model=None):
         'fingerprint': fingerprint, 'scope_sha256': hashlib.sha256(scope).hexdigest()}
 
 
-def validate_snapshot(job, settings):
+def validate_snapshot(job, settings, *, gateway=False):
     """Check the compiled job, not just source files that can change during setup."""
     import configure
     expected = configure.build_roe(settings['program'], dt.datetime.now(dt.timezone.utc))
@@ -69,4 +69,17 @@ def validate_snapshot(job, settings):
             or hashlib.sha256((job.workspace/'scope.md').read_bytes()).hexdigest() != settings['scope_sha256']
             or json.loads((job.workspace/'plan/roe.json').read_text()) != expected):
         raise LaunchError('POLICY_CHANGED', 'Compiled job scope differs from the approved launch snapshot; no submission attempted')
+    if gateway:
+        import jobs
+        expected_config = {**settings['profile']['limits'], 'public_key': settings['profile']['public_key'],
+            'provider_base': settings['provider']['base_url'], 'model': settings['provider']['model'],
+            'min_inter_request_delay_ms': settings['program']['rate_limits']['min_inter_request_delay_ms']}
+        environment = jobs.deployment_environment(job)
+        expected_environment = {'CUSTOM_OPENAI_API_BASE': 'http://model-cap/v1',
+            'CUSTOM_OPENAI_API_KEY': settings['provider']['api_key'],
+            'CUSTOM_OPENAI_MODEL': settings['provider']['model'],
+            'DECEPTICON_MODEL': 'custom/' + settings['provider']['model']}
+        if (json.loads((job.directory/'gateway/config.json').read_text()) != expected_config
+                or any(environment.get(key) != value for key,value in expected_environment.items())):
+            raise LaunchError('POLICY_CHANGED', 'Compiled gateway limits or provider routing differ from the approved snapshot')
 

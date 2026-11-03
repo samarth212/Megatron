@@ -203,3 +203,22 @@ class StartTests(unittest.TestCase):
             result=actions.submit()
         self.assertEqual(result['job_id'],actions.job.id)
         self.assertEqual(command.call_count,1)
+
+    def test_submit_rejects_changed_gateway_caps_before_arming(self):
+        actions=self.real_actions()
+        path=actions.job.directory/'gateway/config.json'
+        config=json.loads(path.read_text());config['max_model_calls']=999
+        path.write_text(json.dumps(config))
+        with patch.object(actions,'command') as command:
+            with self.assertRaises(LaunchError) as caught:actions.submit()
+        self.assertEqual(caught.exception.code,'POLICY_CHANGED')
+        command.assert_not_called()
+
+    def test_submit_rejects_provider_route_that_bypasses_gateway(self):
+        actions=self.real_actions()
+        path=actions.job.stack_env
+        path.write_text(path.read_text().replace('http://model-cap/v1','https://provider.invalid/v1'))
+        with patch.object(actions,'command') as command:
+            with self.assertRaises(LaunchError) as caught:actions.submit()
+        self.assertEqual(caught.exception.code,'POLICY_CHANGED')
+        command.assert_not_called()
