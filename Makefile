@@ -4,9 +4,17 @@ JOB ?=
 PROGRAM ?=
 JOB_ARG = $(if $(JOB),--job $(JOB))
 PROGRAM_ARG = $(if $(PROGRAM),--program $(PROGRAM))
+MODEL ?=
+REQUEST ?=
+START_ARGS ?=
 COMPOSE = $(PYTHON) scripts/stack.py $(JOB_ARG)
 
 .PHONY: configure build pull up preflight provider-check approve run result status stack-stop test test-runtime stop wordlists panel
+.PHONY: start start-check
+start:
+	$(PYTHON) scripts/start.py $(PROGRAM_ARG) $(if $(MODEL),--model $(MODEL)) $(if $(filter 1,$(APPROVE)),--approve) $(if $(REQUEST),--request-id $(REQUEST)) $(START_ARGS)
+start-check:
+	$(PYTHON) scripts/start.py $(PROGRAM_ARG) $(if $(MODEL),--model $(MODEL)) --check
 wordlists:
 	@test -d .local/wordlists/seclists || git clone --depth 1 https://github.com/danielmiessler/SecLists.git .local/wordlists/seclists
 	@test -d .local/wordlists/nuclei-templates || git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git .local/wordlists/nuclei-templates
