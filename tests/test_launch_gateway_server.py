@@ -129,8 +129,16 @@ class GatewayTests(unittest.TestCase):
 
     def test_malformed_model_requests_are_rejected_without_provider_calls(self):
         self.gateway.configure(self.root,self.root,'model');self.arm()
-        for value in [[], {'model':'fixture','max_tokens':-1}, {'model':'fixture','max_tokens':'many'}]:
+        for value in [[], {'model':'fixture','max_tokens':-1}, {'model':'fixture','max_tokens':'many'}, {'model':'fixture','n':2}]:
             with self.subTest(value=value):
                 self.assertEqual(self.request('POST','/v1/chat/completions',body=json.dumps(value))[0],400)
         self.assertEqual(self.request('POST','/v1/chat/completions',headers={'Content-Length':'invalid'},body='{}')[0],400)
         self.upstream.assert_not_called()
+
+    def test_model_transport_failure_is_explicit_and_does_not_reset_budget(self):
+        self.gateway.configure(self.root,self.root,'model');self.arm()
+        self.upstream.return_value.request.side_effect=TimeoutError('synthetic transport outage')
+        status,body=self.request('POST','/v1/chat/completions',body=json.dumps({'model':'fixture'}))
+        self.assertEqual(status,502)
+        self.assertIn('allowance remains consumed',json.loads(body)['error'])
+        self.assertEqual(self.gateway.counts['forwarded'],1)

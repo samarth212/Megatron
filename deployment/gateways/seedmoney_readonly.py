@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:self.deny('Invalid JSON',400);return
         if not isinstance(data,dict):self.deny('Model request must be an object',400);return
         if data.get('model')!=CONFIG['model']:self.deny('Requested model does not match the job snapshot',400);return
+        if data.get('n') is not None and (type(data['n']) is not int or data['n']!=1):
+            self.deny('Only one completion per model request is permitted',400);return
         for name in ['max_tokens','max_completion_tokens','max_output_tokens']:
             if name in data:
                 if type(data[name]) is not int or data[name]<1:self.deny('Token limits must be positive integers',400);return
@@ -82,16 +84,20 @@ class Handler(BaseHTTPRequestHandler):
         origin=urlsplit(CONFIG['provider_base'])
         route=origin.path.rstrip('/')+'/chat/completions'
         connection=http.client.HTTPSConnection(origin.hostname,origin.port or 443,timeout=100)
+        response_started=False
         try:
             connection.request('POST',route,json.dumps(data).encode(),{'Content-Type':'application/json','Authorization':self.headers.get('Authorization','')})
             response=connection.getresponse();self.send_response(response.status)
             self.send_header('Content-Type',response.getheader('Content-Type','application/json'));self.end_headers()
+            response_started=True
             event('model_response',model=data['model'],status=response.status,call=counts['forwarded'])
             while True:
                 block=response.read1(65536)
                 if not block:break
                 self.wfile.write(block);self.wfile.flush()
-        except Exception:event('model_transport_error',call=counts['forwarded'])
+        except Exception as error:
+            event('model_transport_error',call=counts['forwarded'],error_type=type(error).__name__)
+            if not response_started:self.reply(502,{'error':'Model provider transport failed; request allowance remains consumed'})
         finally:connection.close()
     def do_HEAD(self):self.do_GET()
     def do_GET(self):
