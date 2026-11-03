@@ -18,6 +18,10 @@ LIVE_DELAY_FLOOR_MS = 200
 MAX_CONCURRENCY = 4
 
 
+def owner_approved(program):
+    return program.get('authorization_mode') == 'owner-approved' and program.get('platform') == 'owner-project'
+
+
 def window_bounds(program):
     window = program['window']
     timezone = ZoneInfo(window.get('timezone', 'UTC'))
@@ -68,11 +72,15 @@ def validate(program, directory):
         if not isinstance(pattern, str) or not pattern:
             raise ValueError('out_of_scope/forbidden_destinations entries must be non-empty strings')
     window = program['window']
-    start = dt.date.fromisoformat(window['start'])
-    end = dt.date.fromisoformat(window['end'])
-    if end < start:
-        raise ValueError('window end precedes start')
-    window_bounds(program)  # Validate an explicit timezone before configuration.
+    if owner_approved(program):
+        if window is not None:
+            raise ValueError('owner-approved programs use window: null')
+    else:
+        start = dt.date.fromisoformat(window['start'])
+        end = dt.date.fromisoformat(window['end'])
+        if end < start:
+            raise ValueError('window end precedes start')
+        window_bounds(program)
     rates = program.get('rate_limits') or {}
     concurrency = int(rates.get('max_concurrent_connections', 2))
     delay = int(rates.get('min_inter_request_delay_ms', 500))

@@ -19,8 +19,9 @@ def validate(root, program_name, model=None):
     if program['kind'] == 'lab':
         raise LaunchError('PROFILE_UNSUPPORTED', 'This launcher currently supports bounded live read-only profiles; use make run for the lab')
     now = dt.datetime.now(dt.timezone.utc)
-    start, end = programs.window_bounds(program)
-    if not start <= now < end:
+    owner = programs.owner_approved(program)
+    start, end = (None, None) if owner else programs.window_bounds(program)
+    if not owner and not start <= now < end:
         raise LaunchError('AUTHORIZATION_WINDOW', 'Program testing window is inactive. Update programs/' + program_name + '/program.json only with operator authorization; dates are never extended automatically')
     profile = json.loads((root / '.local/launch-profiles' / (program_name + '.json')).read_text())
     if profile.get('gateway') != 'seedmoney-readonly' or program['targets'] != ['seedmoney-readonly.test']:
@@ -55,7 +56,7 @@ def validate(root, program_name, model=None):
     provider = {**provider, 'model': profile['model']}
     scope = (root / 'programs' / program_name / 'scope.md').read_bytes()
     fingerprint = hashlib.sha256(json.dumps([program, profile, provider], sort_keys=True).encode() + scope).hexdigest()
-    return {'program': program, 'profile': profile, 'provider': provider, 'window_end': end.timestamp(),
+    return {'program': program, 'profile': profile, 'provider': provider, 'window_end': end.timestamp() if end else None,
         'fingerprint': fingerprint, 'scope_sha256': hashlib.sha256(scope).hexdigest()}
 
 

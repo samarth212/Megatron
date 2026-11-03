@@ -30,22 +30,27 @@ def private_json(path, value):
 
 def build_roe(program, now):
     lab = program['kind'] == 'lab'
+    owner = programs.owner_approved(program)
     if lab:
         start, end = now.date(), (now + dt.timedelta(days=7)).date()
         testing_window = 'Local lab only; stop on user request'
         data_handling = 'Synthetic lab data only. Keep evidence local. No external submission.'
         in_scope = [{'target': t, 'type': 'domain', 'notes': 'Task-created local Docker fixture, port 80 only'} for t in program['targets']]
     else:
-        start = dt.date.fromisoformat(program['window']['start'])
-        end = dt.date.fromisoformat(program['window']['end'])
-        testing_window = f"Program window {start} to {end} ({program['window'].get('timezone', 'UTC')}); stop on operator request"
+        if owner:
+            start = end = None
+            testing_window = 'Owner approval required per run; no calendar restriction. Per-job duration and request caps apply.'
+        else:
+            start = dt.date.fromisoformat(program['window']['start'])
+            end = dt.date.fromisoformat(program['window']['end'])
+            testing_window = f"Program window {start} to {end} ({program['window'].get('timezone', 'UTC')}); stop on operator request"
         data_handling = ('Evidence stays local. The configured model provider is operator-authorized '
                          'for program material. Draft reports stay local; submission is manual.')
         in_scope = [{'target': t, 'type': 'domain'} for t in program['targets']]
     rates = program['rate_limits']
     if lab:
         window_start, window_end = now.isoformat(), (now + dt.timedelta(days=7)).isoformat()
-    else:
+    elif not owner:
         # Full timezone-aware ISO datetimes: the RoE parser compares these
         # against offset-aware now() — naive date-only strings crash the
         # comparison and kill every subagent dispatch at the gate.
@@ -54,8 +59,9 @@ def build_roe(program, now):
     return {
         'engagement_name': program['name'],
         'client': program.get('platform') or 'Local workspace owner',
-        'start_date': start.isoformat(),
-        'end_date': end.isoformat(),
+        'start_date': start.isoformat() if start else 'per-run',
+        'end_date': end.isoformat() if end else 'per-run',
+        'authorization_mode': 'owner-approved' if owner else 'dated',
         'engagement_type': 'internal' if lab else 'external',
         'testing_window': testing_window,
         'in_scope': in_scope,
@@ -74,7 +80,7 @@ def build_roe(program, now):
             'allow_cloud_metadata': False,
             'max_concurrent_connections': rates['max_concurrent_connections'],
             'min_inter_request_delay_ms': rates['min_inter_request_delay_ms'],
-            'authorized_windows': [[window_start, window_end]],
+            'authorized_windows': [] if owner else [[window_start, window_end]],
         },
     }
 
