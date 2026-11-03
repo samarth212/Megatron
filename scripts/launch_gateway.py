@@ -48,7 +48,9 @@ def prepare(job, profile, provider):
 def arm(job, seconds, window_end):
     if (job.directory/'gateway/stop.json').exists():
         raise ValueError('Job external calls were revoked; this job cannot be rearmed')
-    deadline = min(time.time() + seconds, window_end)
+    deadline = time.time() + seconds
+    if window_end is not None:
+        deadline = min(deadline, window_end)
     if deadline <= time.time():
         raise ValueError('Authorization expired before submission')
     # Exclusive creation: retries cannot reset the allowance or move its deadline.

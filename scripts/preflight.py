@@ -58,8 +58,13 @@ def check(job=None):
     now = dt.datetime.now(dt.timezone.utc)
     windows = [(dt.datetime.fromisoformat(start), dt.datetime.fromisoformat(end))
                for start, end in enforcement['authorized_windows']]
-    assert windows and all(start.tzinfo and end.tzinfo for start, end in windows), 'Authorization needs timezone-aware windows'
-    assert any(start <= now < end for start, end in windows), 'Authorization expired or not yet active'
+    if rules.get('authorization_mode') == 'owner-approved':
+        import programs
+        program = json.loads((job.directory/'program.json').read_text())
+        assert programs.owner_approved(program) and program.get('window') is None and not windows, 'Invalid owner approval policy'
+    else:
+        assert windows and all(start.tzinfo and end.tzinfo for start, end in windows), 'Authorization needs timezone-aware windows'
+        assert any(start <= now < end for start, end in windows), 'Authorization expired or not yet active'
     sandbox_service = 'sandbox' if mode == 'lab' else 'sandbox-live'
     net = json.loads(docker('network', 'inspect', f'{project}_labnet'))[0]
     assert net['Internal'], 'Lab network has external routing'
