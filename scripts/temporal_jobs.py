@@ -63,10 +63,12 @@ async def main(args):
     client=await asyncio.wait_for(Client.connect(address()),timeout=5)
     if args.action=='worker':
         from orchestration.activities import LaunchActivities,MonitorActivities
+        from worker_version import worker_prefix
         launch,monitor=LaunchActivities(ROOT),MonitorActivities(ROOT)
         with ThreadPoolExecutor(max_workers=4) as executor:
             async with Worker(client,task_queue=TASK_QUEUE,workflows=[LaunchEngagement,RunEngagement],
-                    activities=[launch.launch,monitor.poll,monitor.stop],activity_executor=executor,max_concurrent_activities=4):
+                    activities=[launch.launch,monitor.poll,monitor.stop],activity_executor=executor,max_concurrent_activities=4,
+                    identity=worker_prefix(ROOT)+str(os.getpid())):
                 await asyncio.Event().wait()
         return
     identity=workflow_id(job.id)
