@@ -1,0 +1,60 @@
+"""Validate operator launch profiles without starting services or spending tokens."""
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+import re
+
+import programs
+
+
+class LaunchError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def validate(root, program_name, model=None):
+    program = programs.load(root, program_name)
+    if program['kind'] == 'lab':
+        raise LaunchError('PROFILE_UNSUPPORTED', 'This launcher currently supports bounded live read-only profiles; use make run for the lab')
+    now = dt.datetime.now(dt.timezone.utc)
+    start = dt.datetime.fromisoformat(program['window']['start']).replace(tzinfo=dt.timezone.utc)
+    end = dt.datetime.fromisoformat(program['window']['end']).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+    if not start <= now < end:
+        raise LaunchError('AUTHORIZATION_WINDOW', 'Program testing window is inactive. Update programs/' + program_name + '/program.json only with operator authorization; dates are never extended automatically')
+    profile = json.loads((root / '.local/launch-profiles' / (program_name + '.json')).read_text())
+    if profile.get('gateway') != 'seedmoney-readonly' or program['targets'] != ['seedmoney-readonly.test']:
+        raise LaunchError('PROFILE_UNSUPPORTED', 'A matching supported read-only gateway profile is required')
+    if program['rate_limits']['max_concurrent_connections'] != 1 or program['rate_limits']['min_inter_request_delay_ms'] < 1000:
+        raise LaunchError('RATE_POLICY', 'Read-only gateway requires one concurrent request and at least 1000ms pacing')
+    if program.get('osint_egress_hosts') or program.get('credentials'):
+        raise LaunchError('SCOPE_POLICY', 'This gateway profile forbids OSINT egress and user credentials')
+    limits = profile['limits']
+    for key, ceiling in [('max_model_calls', 50), ('max_target_requests', 80), ('max_donor_reads', 3), ('max_seconds', 900)]:
+        if type(limits.get(key)) is not int or not 1 <= limits[key] <= ceiling:
+            raise LaunchError('LIMIT_POLICY', f'{key} must be a positive integer no greater than {ceiling}; edit approved policy explicitly for larger limits')
+    if not (type(limits.get('poll_seconds')) is int and type(limits.get('stall_seconds')) is int
+            and 1 <= limits['poll_seconds'] <= 60 and limits['poll_seconds'] <= limits['stall_seconds'] <= limits['max_seconds']):
+        raise LaunchError('LIMIT_POLICY', 'Require 1 <= poll <= 60 and poll <= stall <= max seconds')
+    if model and model != profile['model']:
+        raise LaunchError('MODEL_MISMATCH', 'Requested model differs from the operator launch profile')
+    if not re.fullmatch(r'[a-zA-Z0-9._/-]+', profile['model']):
+        raise LaunchError('MODEL_INVALID', 'Invalid model identifier')
+    if not isinstance(profile.get('public_key'), str) or not profile['public_key']:
+        raise LaunchError('PUBLIC_CONFIG', 'Profile needs the deployed public browser key (never a privileged key)')
+    provider_path = Path(profile['provider_file']).expanduser()
+    if not provider_path.is_absolute():
+        provider_path = root / provider_path
+    provider = json.loads(provider_path.read_text())
+    from urllib.parse import urlsplit
+    origin = urlsplit(provider['base_url'])
+    if origin.scheme != 'https' or not origin.hostname or origin.username or origin.password:
+        raise LaunchError('PROVIDER_CONFIG', 'Provider base_url must be an HTTPS URL without embedded credentials')
+    if not isinstance(provider.get('api_key'), str) or not provider['api_key']:
+        raise LaunchError('PROVIDER_CONFIG', 'Provider configuration lacks an API key')
+    provider = {**provider, 'model': profile['model']}
+    scope = (root / 'programs' / program_name / 'scope.md').read_bytes()
+    fingerprint = hashlib.sha256(json.dumps([program, profile, provider], sort_keys=True).encode() + scope).hexdigest()
+    return {'program': program, 'profile': profile, 'provider': provider, 'window_end': end.timestamp(), 'fingerprint': fingerprint}
+
