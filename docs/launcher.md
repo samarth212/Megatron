@@ -10,8 +10,9 @@ make start PROGRAM=seedmoney-readonly MODEL=glm-5.3-uncensored APPROVE=1
 `start-check` validates local program, model and limit settings. It does not start
 services, create a job or send requests. `APPROVE=1` explicitly authorizes the
 fresh job using the operator's current program scope, provider and launch profile.
-An expired or future testing window blocks launch; dates are never changed by the
-launcher. The existing SeedMoney window must be explicitly renewed before use.
+SeedMoney uses owner approval per run, with no calendar-date requirement. No daily
+file edits are needed. External programs retain their explicit testing windows;
+expired or future windows still block launch.
 
 The launch stages are validation, image provenance, fresh job configuration,
 Temporal/worker readiness, stack startup, normal preflight, gateway checks and
@@ -106,6 +107,13 @@ A failed or interrupted request cannot be rerun under the same ID. If submission
 was uncertain, inspect its exact saved job/workflow before any new attempt; the
 launcher records `submission_may_have_started` and attempts to stop its stack.
 Never use another request ID to bypass an exhausted allowance in an existing job.
+
+Owner projects explicitly declare `"platform": "owner-project"`,
+`"authorization_mode": "owner-approved"` and `"window": null` in their operator
+manifest. Their RoE has no calendar restriction, but still requires the exact-byte
+approval marker and all scope/rate limits. Each gateway deadline is created once
+at submission from the per-job duration. Fixed-window external programs cannot
+use this mode without an explicit change to their operator-owned authorization.
 
 The configured SeedMoney duration is 45 minutes for fresh jobs. The 50-model-call,
 80-target-request and 3-donor-read caps remain unchanged; the first limit reached

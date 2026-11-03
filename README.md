@@ -112,8 +112,9 @@ make start-check PROGRAM=seedmoney-readonly
 make start PROGRAM=seedmoney-readonly MODEL=glm-5.3-uncensored APPROVE=1
 ```
 
-An inactive authorization window stops before setup. The launcher does not extend
-dates, reset counters, or run a coding agent. Progress and failures are saved as
+The owner-controlled SeedMoney profile needs no daily date edits; `APPROVE=1`
+authorizes one fresh bounded run. External program windows remain enforced.
+The launcher does not reset counters or run a coding agent. Progress and failures are saved as
 structured JSON events with diagnostic paths. It can start absent local Temporal
 services; manual service startup above remains available.
 
