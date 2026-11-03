@@ -13,7 +13,7 @@ from temporal_jobs import address
 from worker_version import worker_prefix
 
 
-async def ensure(root):
+async def ensure(root, *, worker_grace_seconds=2):
     from temporalio.client import Client
     from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
     from temporalio.api.taskqueue.v1 import TaskQueue
@@ -59,6 +59,7 @@ async def ensure(root):
             await asyncio.sleep(.5)
     prefix = worker_prefix(root)
     spawned = False
+    spawn_after = time.monotonic() + worker_grace_seconds
     until = time.monotonic() + 20
     while True:
         responses = []
@@ -83,7 +84,7 @@ async def ensure(root):
             raise RuntimeError('Worker code is stale; stop old workers and rerun this command (no job submitted)')
         if all(any(p.identity.startswith(prefix) and p.identity in active for p in r.pollers) for r in responses):
             return {'temporal': endpoint, 'worker_version': prefix, 'logs': str(directory)}
-        if not spawned:
+        if not spawned and time.monotonic() >= spawn_after:
             spawn([str(root / '.local/temporal-venv/bin/python'), str(root / 'scripts/temporal_jobs.py'), 'worker'], 'worker')
             spawned = True
         if time.monotonic() >= until or any(p.poll() is not None for p in processes):
