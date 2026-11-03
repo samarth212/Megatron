@@ -39,7 +39,7 @@ class PanelFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved,handles[saved.job_id])
             if saved.job_id=='job-two':
                 await complete_two.wait()
-                return RunSnapshot('success','b'*64,['job-two/report/draft.md'],['job-two/findings/FIND-001.md'])
+                return RunSnapshot('success','b'*64,['job-two/report/draft.md'],['job-two/findings/FIND-001.md'],completion_disposition='goal_met')
             return RunSnapshot('running','a'*64)
         @activity.defn(name='stop_decepticon')
         async def stop(saved:LaunchResult)->StopResult:

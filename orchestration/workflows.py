@@ -104,6 +104,14 @@ class RunEngagement:
                 reason=cause.message if isinstance(cause,ApplicationError) and cause.type=='MonitorBlocked' else 'Could not monitor the saved run'
                 return await self._stop('needs_attention',reason)
             if snapshot.status=='success':
+                if workflow.patched('native-completion-receipt-v1'):
+                    if snapshot.completion_disposition == 'scope_complete' and snapshot.reports:
+                        return self._result('completed_scope',
+                            'Bounded scope completed; no verified High/Critical goal claimed. Review report caveats.',
+                            reports=snapshot.reports,findings=snapshot.findings)
+                    if snapshot.completion_disposition != 'goal_met':
+                        return await self._stop('needs_attention',
+                            'Run finished without a matching native finalization receipt')
                 if snapshot.reports and snapshot.findings:
                     return self._result('ready_for_review','Saved report and finding markers are ready for human review',
                         reports=snapshot.reports,findings=snapshot.findings)

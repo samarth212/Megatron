@@ -10,7 +10,7 @@ import subprocess
 import stat
 
 import jobs
-from completion import saved_completion
+from native_completion import native_completion
 from orchestration.launcher import Launcher
 from orchestration.models import RunSnapshot, StopResult, workflow_id
 
@@ -53,7 +53,9 @@ async def inspect():
     progress=json.dumps({'messages':values.get('messages') or [],'tasks':state.get('tasks') or []},sort_keys=True,default=str)
     print(json.dumps({'engagement_name':values.get('engagement_name'),'run_id':run['run_id'],
         'latest_run_id':latest.get('run_id') if latest else None,'status':run['status'],
-        'progress':hashlib.sha256(progress.encode()).hexdigest()}))
+        'progress':hashlib.sha256(progress.encode()).hexdigest(),
+        'search_receipt':values.get('search_receipt'), 'search_state':values.get('search_state'),
+        'plan_revision':values.get('plan_revision')}))
 asyncio.run(inspect())
 '''
 
@@ -148,9 +150,9 @@ class Monitor:
                 progress=response.get('progress')
                 if not isinstance(progress,str) or not re.fullmatch('[0-9a-f]{64}',progress):
                     raise MonitorBlocked('Invalid progress fingerprint')
-                done=saved_completion(job.root,job.workspace) if status=='success' else None
+                done=native_completion(job,handles,response) if status=='success' else None
                 reason=self._failure_reason(job,handles) if status=='error' else None
-                return RunSnapshot(status,activity_progress(job,progress),done['reports'] if done else [],done['verified'] if done else [],reason)
+                return RunSnapshot(status,activity_progress(job,progress),done['reports'] if done else [],done['verified'] if done else [],reason,done['disposition'] if done else None)
         except (MonitorBlocked,): raise
         except BlockingIOError:
             raise MonitorUnavailable('Job controller is busy; retry observation') from None

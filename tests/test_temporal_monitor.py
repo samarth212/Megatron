@@ -45,6 +45,9 @@ class MonitorTests(unittest.TestCase):
         (job.workspace/'findings').mkdir(parents=True,exist_ok=True)
         (job.workspace/'report/draft.md').write_text('Scripted fixture; no vulnerability claim')
         (job.workspace/'findings/FIND-001.md').write_text('---\ntest_fixture: true\nverification_status: verified\n---\nFixture')
+        if job.id == self.a.id:
+            from test_native_completion import fixture
+            self.response.update(fixture(job,self.handles))
 
     def test_poll_uses_saved_run_and_never_finishes_an_active_run(self):
         self.report(self.a)

@@ -110,6 +110,16 @@ Report readiness uses the same saved-file contract as the legacy controller; it
 checks file ownership and status markers, not vulnerability truth or evidence
 provenance. Stronger acceptance and final human approval remain separate work.
 
+Deterministic closure: the native fork runtime accepts specialist returns,
+advances objectives, reviews and finalizes without coordinator model calls
+(`FIXED_FLOW_MODEL_FALLTHROUGH` refuses inference). Megatron accepts a run only
+with a schema-2 native finalization receipt whose report and verified finding
+hashes match saved workspace artifacts; a receiptless `success` or a
+`scope_complete` disposition without a saved report routes to
+`needs_attention`/`completed_scope` instead. An offline replay of the budget-
+exhausted `job-606b0c2476ae` state confirmed the fixed flow would have closed
+it with zero additional model calls.
+
 Worker restart replays history and resumes durable polling timers with the saved
 handles. It does not launch the engagement again or send a continuation message.
 An ambiguous initial launch remains `starting` or `uncertain` in the private
