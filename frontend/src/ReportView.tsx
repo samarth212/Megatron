@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
 import { ArrowDownToLine, ChevronDown, ShieldCheck } from 'lucide-react';
 import { api, errorMessage } from './api';
+import { ProofView, type Proof } from './ProofView';
 import type { Finding, ReportData } from './types';
 export function SafeMarkdown({ body }: { body: string }) {
   return (
@@ -27,13 +28,21 @@ export function SafeMarkdown({ body }: { body: string }) {
 }
 function FindingCard({ finding, jobId }: { finding: Finding; jobId: string }) {
   const [body, setBody] = useState<string | null>(null);
+  const [proof, setProof] = useState<Proof[]>([]);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!open || body) return;
     const controller = new AbortController();
-    api<{ body: string }>(`/jobs/${jobId}/documents/${finding.id}`, undefined, controller.signal)
-      .then((data) => setBody(data.body))
+    api<{ body: string; evidence: Proof[] }>(
+      `/jobs/${jobId}/documents/${finding.id}`,
+      undefined,
+      controller.signal,
+    )
+      .then((data) => {
+        setBody(data.body);
+        setProof(data.evidence || []);
+      })
       .catch((e) => {
         if (!controller.signal.aborted) setError(errorMessage(e));
       });
@@ -66,7 +75,10 @@ function FindingCard({ finding, jobId }: { finding: Finding; jobId: string }) {
               {error}
             </p>
           ) : body ? (
-            <SafeMarkdown body={body} />
+            <>
+              <SafeMarkdown body={body} />
+              <ProofView items={proof} jobId={jobId} documentId={finding.id} />
+            </>
           ) : (
             <p role="status" className="muted">
               Loading finding…

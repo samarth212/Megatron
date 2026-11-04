@@ -867,3 +867,35 @@ footer {
     margin-left: 11px;
   }
 }
+.proof-view {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 20px;
+}
+.proof-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 12px 0;
+}
+.proof-files button {
+  font-size: 10px;
+  padding: 7px 9px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.proof-files button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.proof-view pre {
+  overflow: auto;
+  max-height: 400px;
+  padding: 15px;
+  background: #0f140c;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font:
+    11px/1.7 ui-monospace,
+    monospace;
+  white-space: pre;
+}

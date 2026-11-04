@@ -47,7 +47,8 @@ Requesting changes records notes; it does not launch another investigation.
 Report HTML and remote images are not rendered. Documents are read only through
 the selected job's registry; the API does not expose arbitrary filesystem paths,
 provider keys, model prompts, or raw command logs. Internal report references are
-shown as text; canonical finding details can be expanded in the assessment.
+shown as text; canonical finding details and pinned verifier proof can be expanded
+in the assessment. Proof reads are bounded and checked against the recorded hash.
 
 ## Troubleshooting
 
