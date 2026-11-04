@@ -110,3 +110,58 @@ it('does not let a late launch receipt override a manual history selection', asy
   });
   expect(result.current.selectedJob).toBe('job-b');
 });
+
+it('ignores a previous job response that arrives after another run is visible', async () => {
+  const old = deferred<Response>();
+  const fetcher = vi.fn(async (url: string, _options?: RequestInit) =>
+    url.endsWith('/catalog')
+      ? response({ targets: [] })
+      : url.endsWith('/jobs')
+        ? response({ jobs: [] })
+        : url.endsWith('/job-a')
+          ? old.promise
+          : response(snapshot('job-b')),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  const { result } = renderHook(useDashboard);
+  act(() => result.current.select('job-a'));
+  await waitFor(() =>
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/job-a'))).toBe(true),
+  );
+  act(() => result.current.select('job-b'));
+  await waitFor(() => expect(result.current.job?.id).toBe('job-b'));
+  await act(async () => {
+    old.resolve(response(snapshot('job-a')));
+  });
+  expect(result.current.job?.id).toBe('job-b');
+  expect(
+    fetcher.mock.calls.every(([, options]) => !(options as RequestInit | undefined)?.body),
+  ).toBe(true);
+});
+
+it('refuses a stale stop callback after navigation', async () => {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.body) calls.push(url);
+      return response(
+        url.endsWith('/catalog')
+          ? { targets: [] }
+          : url.endsWith('/jobs')
+            ? { jobs: [] }
+            : snapshot(url.split('/').at(-1)!),
+      );
+    }),
+  );
+  const { result } = renderHook(useDashboard);
+  act(() => result.current.select('job-a'));
+  await waitFor(() => expect(result.current.job?.id).toBe('job-a'));
+  const staleStop = result.current.stop;
+  act(() => result.current.select('job-b'));
+  await waitFor(() => expect(result.current.job?.id).toBe('job-b'));
+  await act(async () => {
+    await staleStop('job-a');
+  });
+  expect(calls).toEqual([]);
+});

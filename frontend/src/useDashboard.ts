@@ -52,6 +52,7 @@ export function useDashboard() {
   const startInFlight = useRef(false);
   const [stopRequests, setStopRequests] = useState<Record<string, boolean>>({});
   const stopInFlight = useRef(new Set<string>());
+  const [actionErrors, setActionErrors] = useState<Record<string, string | null>>({});
   const [jobErrors, setJobErrors] = useState<Record<string, string | null>>({});
   const [error, setError] = useState<string | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -195,6 +196,7 @@ export function useDashboard() {
         setHistory(jobs.jobs);
         if (result.terminal || ['not_started', 'not_configured'].includes(result.phase)) {
           setStopRequests((previous) => ({ ...previous, [selectedJob]: false }));
+          setActionErrors((previous) => ({ ...previous, [selectedJob]: null }));
           return;
         }
       } catch (error) {
@@ -255,7 +257,7 @@ export function useDashboard() {
     const workflowId = displayed.data.diagnostics.workflow_id;
     stopInFlight.current.add(requestedId);
     setStopRequests((previous) => ({ ...previous, [requestedId]: true }));
-    setJobErrors((previous) => ({ ...previous, [requestedId]: null }));
+    setActionErrors((previous) => ({ ...previous, [requestedId]: null }));
     try {
       const result = await api<{ job_id: string; status: string }>(
         `/jobs/${encodeURIComponent(requestedId)}/stop`,
@@ -271,7 +273,7 @@ export function useDashboard() {
       if (viewRef.current.id === requestedId) setGeneration((g) => g + 1);
     } catch (error) {
       setStopRequests((previous) => ({ ...previous, [requestedId]: false }));
-      setJobErrors((previous) => ({ ...previous, [requestedId]: errorMessage(error) }));
+      setActionErrors((previous) => ({ ...previous, [requestedId]: errorMessage(error) }));
     } finally {
       stopInFlight.current.delete(requestedId);
     }
@@ -304,7 +306,7 @@ export function useDashboard() {
     launch,
     starting: busy,
     stopping: !!(selectedJob && (stopRequests[selectedJob] || view.data?.stop_requested)),
-    error: (selectedJob && jobErrors[selectedJob]) || error,
+    error: (selectedJob && (actionErrors[selectedJob] || jobErrors[selectedJob])) || error,
     connectedAt,
     start,
     stop,

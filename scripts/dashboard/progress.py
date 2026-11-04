@@ -32,7 +32,7 @@ def progress(job, workflow):
         'stopping': 'Stopping', 'ready_for_review': 'Finished', 'completed_scope': 'Finished',
         'cancelled': 'Stopped', 'interrupted': 'Stopped', 'unavailable': 'Status unavailable'}
     labels.update({'not_started':'Not started','not_configured':'Not started','queued':'Queued',
-        'running':'Running','terminated':'Stopped','canceled':'Stopped'})
+        'running':'Running'})
     temporal = labels.get(phase, 'Needs attention' if phase in TERMINAL else 'Status unavailable')
     stop_requested = workflow.get('stop_requested') is True or phase == 'stopping'
     if stop_requested and phase in ACTIVE: temporal = 'Stopping'
