@@ -711,7 +711,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(code, json.dumps(result))
         except DashboardError as error:
             self._send(error.status, json.dumps({'error': error.message, 'code': error.code}))
-        except Exception:
+        except Exception as error:
+            from dashboard.diagnostics import record
+            record(ROOT, method, path, error)
             self._send(503, json.dumps({'error': 'Local job information is temporarily unavailable.', 'code': 'STATUS_UNAVAILABLE'}))
 
     def do_GET(self):
