@@ -2,6 +2,7 @@
 import re
 from .catalog import DashboardError, catalog
 from .history import JobViews
+from .progress import ACTIVE, NOT_STARTED, TERMINAL
 from .launches import Launches
 from .reports import document, reports, proof
 from .reviews import decide, history
@@ -35,9 +36,26 @@ class DashboardAPI:
         if method == 'POST':
             if operation == 'reviews': return 201, decide(job, payload, self.workflow(job))
             if operation == 'stop':
-                if payload: raise DashboardError('INVALID_STOP', 'Stop takes no settings.')
+                expected = {'job_id':job.id,'workflow_id':'megatron-launch-'+job.id}
+                if payload != expected:
+                    raise DashboardError('STOP_IDENTITY_MISMATCH', 'Selection changed. Confirm Stop for this exact job.',409)
+                state = self.workflow(job)
+                phase = state.get('phase','unavailable')
+                if phase in NOT_STARTED:
+                    raise DashboardError('JOB_NOT_STARTED','This job has never started. Nothing was stopped.',409)
+                if phase in TERMINAL:
+                    return 200, {**expected,'status':'already_finished'}
+                if phase not in ACTIVE:
+                    raise DashboardError('STOP_UNCONFIRMED','Live job status is unavailable. No stop was confirmed.',503)
                 code, result = self.stop(job)
                 self.jobs.cache.pop(job.id, None)
-                if code != 200: raise DashboardError('STOP_UNCONFIRMED', 'Could not request a stop. Inspect job diagnostics.', 503)
-                return 202, {'job_id': job.id, 'status': 'stop_requested'}
+                if code != 200:
+                    raise DashboardError('STOP_UNCONFIRMED', 'Could not request a stop. Inspect job diagnostics.',503)
+                if isinstance(result.get('output'),str):
+                    import json
+                    try: result = json.loads(result['output'])
+                    except ValueError: result = {}
+                if result.get('job_id') != job.id or result.get('status') not in {'stop_requested','already_finished'}:
+                    raise DashboardError('STOP_UNCONFIRMED','The stop response did not confirm this job. Check its status.',503)
+                return (202 if result['status']=='stop_requested' else 200), {**expected,'status':result['status']}
         raise DashboardError('METHOD_NOT_ALLOWED', 'Method not allowed.', 405)

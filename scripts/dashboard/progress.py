@@ -5,7 +5,9 @@ STEPS = ['preparing', 'investigating', 'verifying', 'reporting', 'review']
 LABELS = {'preparing': 'Preparing the investigation', 'investigating': 'Investigating the approved target',
     'verifying': 'Independently checking the evidence', 'reporting': 'Writing the assessment',
     'review': 'Ready for your review'}
-TERMINAL = {'ready_for_review', 'completed_scope', 'failed', 'error', 'timed_out', 'timeout',
+ACTIVE = {'queued','launching','checking','waiting','running','stopping'}
+NOT_STARTED = {'not_started','not_configured'}
+TERMINAL = {'terminated','canceled','ready_for_review', 'completed_scope', 'failed', 'error', 'timed_out', 'timeout',
     'stalled', 'cancelled', 'interrupted', 'needs_attention'}
 
 
@@ -26,7 +28,11 @@ def progress(job, workflow):
     labels = {'waiting': 'Running', 'checking': 'Running', 'launching': 'Starting',
         'stopping': 'Stopping', 'ready_for_review': 'Finished', 'completed_scope': 'Finished',
         'cancelled': 'Stopped', 'interrupted': 'Stopped', 'unavailable': 'Status unavailable'}
-    temporal = labels.get(phase, 'Needs attention' if phase in TERMINAL else 'Starting')
+    labels.update({'not_started':'Not started','not_configured':'Not started','queued':'Queued',
+        'running':'Running','terminated':'Stopped','canceled':'Stopped'})
+    temporal = labels.get(phase, 'Needs attention' if phase in TERMINAL else 'Status unavailable')
+    stop_requested = workflow.get('stop_requested') is True or phase == 'stopping'
+    if stop_requested and phase in ACTIVE: temporal = 'Stopping'
     activity = []
     for stage, label in [('scope', 'Approved scope recorded'), ('validate', 'Investigation completed'),
                          ('verify', 'Independent verification completed'), ('report', 'Report preparation completed')]:
@@ -45,9 +51,10 @@ def progress(job, workflow):
         'timed_out':'Time limit reached','timeout':'Time limit reached',
         'stalled':'Investigation stopped making progress','failed':'Investigation could not finish',
         'error':'Investigation could not finish','needs_attention':'Investigation needs attention',
+        'not_started':'This job has not been started','not_configured':'This job has not been started',
         'unavailable':'Last saved step: '+LABELS[step]}.get(phase,LABELS[step]))
     return {'step': step, 'message': message, 'temporal_status': temporal, 'phase': phase,
-        'terminal': phase in TERMINAL, 'can_stop': phase not in TERMINAL,
+        'terminal': phase in TERMINAL, 'can_stop': phase in ACTIVE and not stop_requested, 'stop_requested':stop_requested,
         'activity': activity, 'last_activity_at': latest,
         'model': config.get('model'), 'limits': {k: config.get(k) for k in
             ['max_model_calls', 'max_target_requests', 'max_donor_reads', 'max_seconds']},
