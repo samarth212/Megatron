@@ -27,6 +27,7 @@ def run():
         shutil.copytree(ROOT/'frontend/dist', root/'frontend/dist')
         panel.ROOT = root
         states = {}
+        jobs.create(root,'seedmoney-readonly','job-never-started')
         def advance(job):
             stage = states.get(job.id, 'investigating')
             next_stage = {'investigating':'verifying','verifying':'reporting','reporting':'review'}.get(stage, stage)
@@ -66,8 +67,8 @@ def run():
                 policy_sha256=value('--policy-sha256'),actions_factory=Actions,emit=lambda _:None)
             return SimpleNamespace(pid=None)
         def workflow(job):
-            return {'job_id':job.id,'phase': 'ready_for_review' if states.get(job.id)=='review' else 'cancelled' if states.get(job.id)=='stopped' else 'waiting'}
-        def stop(job): states[job.id]='stopped'; return 200, {}
+            return {'job_id':job.id,'phase':'not_started' if job.id not in states else 'ready_for_review' if states.get(job.id)=='review' else 'cancelled' if states.get(job.id)=='stopped' else 'waiting'}
+        def stop(job): states[job.id]='stopped'; return 200, {'job_id':job.id,'status':'stop_requested'}
         api = DashboardAPI(root, workflow, stop, spawn)
         class Handler(panel.Handler):
             def do_GET(self):

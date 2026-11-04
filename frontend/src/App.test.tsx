@@ -104,7 +104,7 @@ function mockApi() {
         };
       else if (path === '/jobs/job-one/reviews')
         data = body ? { ...body, id: 'review-one', at: '2026-11-04T00:00:00Z' } : { reviews: [] };
-      else if (path.endsWith('/stop')) data = { status: 'stop_requested' };
+      else if (path.endsWith('/stop')) data = { job_id: 'job-one', status: 'stop_requested' };
       else throw new Error(`Unexpected API path: ${path}`);
       return new Response(JSON.stringify(data), {
         status: 200,
@@ -143,7 +143,7 @@ describe('operator flow', () => {
   it('shows verification separately from Temporal running and stops the selected job', async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('button', { name: /SeedMoney \/01/ }));
+    await user.click(await screen.findByRole('button', { name: 'View run job-one' }));
     await screen.findByRole('heading', { name: 'Work is underway.' });
     expect(screen.getByText('Running', { selector: '.pill' })).toBeVisible();
     expect(screen.getAllByText('Independently checking the evidence').length).toBeGreaterThan(0);
@@ -151,7 +151,10 @@ describe('operator flow', () => {
     expect(calls.some((c) => c.path.endsWith('/stop'))).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Confirm stop' }));
     expect(calls.filter((c) => c.path.endsWith('/stop'))).toEqual([
-      { path: '/jobs/job-one/stop', body: {} },
+      {
+        path: '/jobs/job-one/stop',
+        body: { job_id: 'job-one', workflow_id: 'megatron-launch-job-one' },
+      },
     ]);
   });
   it('keeps the same request after an ambiguous start failure', async () => {
@@ -170,7 +173,7 @@ describe('operator flow', () => {
     ready = true;
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('button', { name: /SeedMoney \/01/ }));
+    await user.click(await screen.findByRole('button', { name: 'View run job-one' }));
     await screen.findByRole('heading', { name: /Your call/ });
     expect(screen.getByRole('button', { name: 'Save review decision' })).toBeDisabled();
     await user.click(screen.getByRole('radio', { name: /Request changes/ }));
