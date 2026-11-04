@@ -55,4 +55,24 @@ def document(job, identifier):
     if artifact['draft']['kind'] not in {'finding', 'assessment_report', 'info_entry'}:
         raise DashboardError('DOCUMENT_NOT_FOUND', 'Document not available.', 404)
     return {'id': identifier, 'title': artifact['draft']['title'], 'body': artifact['draft']['body'],
-        'revision': revision['revision'], 'sha256': digest}
+        'revision': revision['revision'], 'sha256': digest, 'evidence':proof_index(job,identifier)}
+
+
+def proof_index(job, identifier):
+    artifact, _, _ = snapshot(job, identifier)
+    verdicts = [r for r in artifact['revisions'] if r.get('author', {}).get('role')
+        in {'finding_verifier', 'verifier', 'validator'}]
+    hashes = verdicts[-1]['draft'].get('metadata', {}).get('verified_evidence_hashes', {}) if verdicts else {}
+    if not isinstance(hashes, dict): return []
+    return [{'id':hashlib.sha256(path.encode()).hexdigest(),'path':path,'sha256':digest}
+        for path,digest in hashes.items() if isinstance(path,str) and isinstance(digest,str)
+        and path.startswith(('findings/evidence/','evidence/','recon/'))]
+
+
+def proof(job, identifier, proof_id):
+    item = next((item for item in proof_index(job,identifier) if item['id']==proof_id),None)
+    if not item: raise DashboardError('PROOF_NOT_FOUND','Saved proof not found.',404)
+    content = read_owned(job.workspace,item['path'],256_000)
+    if hashlib.sha256(content.encode()).hexdigest()!=item['sha256']:
+        raise DashboardError('PROOF_CHANGED','Saved proof differs from the verifier snapshot.',409)
+    return {**item,'content':content}
