@@ -12,7 +12,7 @@ class DashboardError(ValueError):
 
 
 def target(identifier):
-    if identifier not in TARGETS:
+    if not isinstance(identifier, str) or identifier not in TARGETS:
         raise DashboardError('UNKNOWN_TARGET', 'Choose a configured target.')
     return TARGETS[identifier]
 
