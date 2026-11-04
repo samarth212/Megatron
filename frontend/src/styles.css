@@ -899,3 +899,10 @@ footer {
     monospace;
   white-space: pre;
 }
+.current-task.ended {
+  background: #2a251a;
+  border-color: #625033;
+}
+.current-task.ended .task-icon {
+  color: #e0bc82;
+}

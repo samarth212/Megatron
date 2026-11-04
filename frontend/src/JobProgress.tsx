@@ -28,6 +28,7 @@ export function JobProgress({
   useEffect(() => setConfirm(false), [job.id]);
   const active = steps.findIndex((s) => s.id === job.step);
   const finished = ['ready_for_review', 'completed_scope'].includes(job.phase);
+  const stopped = ['cancelled', 'interrupted'].includes(job.phase);
   const end = job.terminal && job.last_activity_at ? job.last_activity_at * 1000 : now;
   const start =
     job.deadline && job.limits.max_seconds
@@ -41,9 +42,13 @@ export function JobProgress({
           <h2 id="run-title">
             {finished
               ? 'The evidence is in.'
-              : job.terminal
-                ? 'This run needs a look.'
-                : 'Work is underway.'}
+              : job.phase === 'unavailable'
+                ? 'Checking the connection.'
+                : stopped
+                  ? 'Investigation stopped.'
+                  : job.terminal
+                    ? 'This run needs a look.'
+                    : 'Work is underway.'}
           </h2>
         </div>
         <span
@@ -67,20 +72,22 @@ export function JobProgress({
           </li>
         ))}
       </ol>
-      <div className="current-task" role="status">
+      <div className={`current-task ${job.terminal && !finished ? 'ended' : ''}`} role="status">
         <span className="task-icon">
           {finished ? <FileCheck2 size={21} /> : <Radio size={21} />}
         </span>
         <div>
           <h3>{job.message}</h3>
           <p>
-            {job.phase === 'completed_scope'
-              ? 'The bounded investigation finished. No verified High/Critical goal was claimed.'
-              : finished
-                ? 'Read the findings and limitations before making your decision.'
-                : job.terminal
-                  ? 'Saved work is preserved. Open diagnostics for the run identifiers.'
-                  : 'Agents work independently of this browser. You can leave and come back.'}
+            {job.phase === 'unavailable'
+              ? 'This is the last saved stage. Live activity is not confirmed.'
+              : job.phase === 'completed_scope'
+                ? 'The bounded investigation finished. No verified High/Critical goal was claimed.'
+                : finished
+                  ? 'Read the findings and limitations before making your decision.'
+                  : job.terminal
+                    ? 'Saved work is preserved. Open diagnostics for the run identifiers.'
+                    : 'Agents work independently of this browser. You can leave and come back.'}
           </p>
         </div>
       </div>
