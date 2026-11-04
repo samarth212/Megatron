@@ -716,15 +716,22 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/api/dashboard/'):
             self._dashboard('GET', path)
             return
-        if path == '/':
+        if path in ('/', '/legacy') or path.startswith('/assets/'):
+            from dashboard.static import asset
+            from dashboard.catalog import DashboardError
             qs = urllib.parse.parse_qs(parsed.query)
             tok = (qs.get('token') or [''])[0]
             if tok and secretslib.compare_digest(tok, self.server.token):
                 cookie = 'bbtoken=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000' % self.server.token
-                self._send(200, PAGE, 'text/html; charset=utf-8', {'Set-Cookie': cookie})
+                self._send(303, b'', extra={'Set-Cookie': cookie, 'Location': parsed.path})
                 return
             if self._authed():
-                self._send(200, PAGE, 'text/html; charset=utf-8')
+                try:
+                    content, mime = (PAGE, 'text/html; charset=utf-8') if path == '/legacy' else asset(ROOT, path)
+                    self._send(200, content, mime, {'X-Content-Type-Options': 'nosniff',
+                        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"} if path != '/legacy' else {})
+                except DashboardError:
+                    self._send(404, 'Not found', 'text/plain')
                 return
             self._send(401, UNAUTH, 'text/html; charset=utf-8')
             return
