@@ -114,6 +114,17 @@ export function ReportView({ data, jobId }: { data: ReportData; jobId: string })
           </button>
         )}
       </div>
+      {data.report_error && (
+        <div className="notice" role="alert">
+          <span>
+            {data.report_error.message}
+            <details>
+              <summary>Details</summary>
+              {data.report_error.code}
+            </details>
+          </span>
+        </div>
+      )}
       <p className="muted report-intro">
         Verification is evidence, not a guarantee. Review the controls, limits, and recommendations
         below.

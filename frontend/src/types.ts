@@ -69,7 +69,11 @@ export type Report = {
   body: string;
   filename: string;
 };
-export type ReportData = { report: Report | null; findings: Finding[] };
+export type ReportData = {
+  report_error?: { code: string; message: string };
+  report: Report | null;
+  findings: Finding[];
+};
 export type Decision = 'approved' | 'changes_requested' | 'rejected';
 export type Review = {
   id: string;

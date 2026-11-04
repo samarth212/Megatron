@@ -44,7 +44,11 @@ def reports(job):
     if len(candidates) != 1:
         return {'report': None, 'findings': summaries}
     identifier, _ = candidates[0]
-    artifact, revision, digest = snapshot(job, identifier)
+    try:
+        artifact, revision, digest = snapshot(job, identifier)
+    except DashboardError as error:
+        return {'report':None,'findings':summaries,'report_error':{'code':error.code,
+            'message':'The assessment file is missing or differs from its registered revision. Saved findings remain available; approval is blocked.'}}
     return {'findings': summaries, 'report': {'id': identifier, 'revision': revision['revision'],
         'sha256': digest, 'title': artifact['draft']['title'], 'body': artifact['draft']['body'],
         'filename': 'security-assessment-report.md'}}
