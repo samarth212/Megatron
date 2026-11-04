@@ -3,7 +3,7 @@ import re
 from .catalog import DashboardError, catalog
 from .history import JobViews
 from .launches import Launches
-from .reports import document, reports
+from .reports import document, reports, proof
 from .reviews import decide, history
 
 
@@ -20,6 +20,9 @@ class DashboardAPI:
         if method == 'POST' and path == '/api/dashboard/launches': return 202, self.launches.start(payload)
         match = re.fullmatch(r'/api/dashboard/launches/([a-z0-9-]+)', path)
         if method == 'GET' and match: return 200, self.launches.view(match[1])
+        evidence = re.fullmatch(r'/api/dashboard/jobs/([a-z0-9-]+)/documents/([^/]+)/proof/([a-f0-9]{64})',path)
+        if method == 'GET' and evidence:
+            return 200, proof(self.jobs.job(evidence[1]),evidence[2],evidence[3])
         match = re.fullmatch(r'/api/dashboard/jobs/([a-z0-9-]+)(?:/(reports|reviews|stop|documents/[^/]+))?', path)
         if not match: raise DashboardError('NOT_FOUND', 'Endpoint not found.', 404)
         job = self.jobs.job(match[1]); operation = match[2]
