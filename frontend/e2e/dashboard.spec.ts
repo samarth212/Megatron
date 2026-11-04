@@ -55,3 +55,24 @@ test('mobile layout keeps controls usable and stops only the selected run', asyn
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/dashboard-mobile.png', fullPage: true });
 });
+
+test('connection loss preserves the selected job and reconnects without relaunching', async ({
+  page,
+  context,
+}) => {
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Start investigation' }).click();
+  await expect(page.getByRole('heading', { name: 'Work is underway.' })).toBeVisible();
+  const job = new URL(page.url()).searchParams.get('job');
+  const before = await page.request.get('/api/dashboard/jobs');
+  const count = (await before.json()).jobs.length;
+  await context.setOffline(true);
+  await expect(page.getByRole('alert')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('heading', { name: 'Work is underway.' })).toBeVisible();
+  await context.setOffline(false);
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page.getByRole('alert')).not.toBeVisible();
+  expect(new URL(page.url()).searchParams.get('job')).toBe(job);
+  const after = await page.request.get('/api/dashboard/jobs');
+  expect((await after.json()).jobs.length).toBe(count);
+});
