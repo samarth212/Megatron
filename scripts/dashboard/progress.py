@@ -16,7 +16,10 @@ def progress(job, workflow):
     rows = plan.get('objectives', [])
     events = tail_events(job.workspace, 'events.jsonl')
     phase = workflow.get('phase', 'unavailable')
-    if phase in {'ready_for_review', 'completed_scope'}:
+    if phase not in ACTIVE | NOT_STARTED | TERMINAL: phase = 'unavailable'
+    if phase in NOT_STARTED:
+        step = 'preparing'
+    elif phase in {'ready_for_review', 'completed_scope'}:
         step = 'review'
     elif any(r.get('workflow_stage') == 'report' for r in rows):
         verified = [r for r in rows if r.get('workflow_stage') == 'verify']
@@ -43,6 +46,7 @@ def progress(job, workflow):
         activity.append({'id': 'finalized', 'message': 'Final checks passed. Your review is next.'})
     elif phase in TERMINAL:
         activity.append({'id': 'stopped', 'message': 'The run ended before final approval. Review the saved work and diagnostics.'})
+    if phase in NOT_STARTED: activity = []
     latest = next((e.get('ts') for e in reversed(events) if isinstance(e.get('ts'), (int, float))), None)
     config = read_json(job.directory, 'gateway/config.json', {})
     model = read_json(job.directory, 'gateway/state/model-counts.json', {})
