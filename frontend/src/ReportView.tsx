@@ -154,7 +154,7 @@ export function ReportView({ data, jobId }: { data: ReportData; jobId: string })
         </>
       ) : (
         <p role="status" className="muted">
-          The assessment file is not available yet.
+          No assessment file is available for this run.
         </p>
       )}
     </section>

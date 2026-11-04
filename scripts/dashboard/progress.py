@@ -41,7 +41,12 @@ def progress(job, workflow):
     config = read_json(job.directory, 'gateway/config.json', {})
     model = read_json(job.directory, 'gateway/state/model-counts.json', {})
     target = read_json(job.directory, 'gateway/state/target-counts.json', {})
-    return {'step': step, 'message': LABELS[step], 'temporal_status': temporal, 'phase': phase,
+    message = ({'cancelled':'Investigation stopped','interrupted':'Investigation stopped',
+        'timed_out':'Time limit reached','timeout':'Time limit reached',
+        'stalled':'Investigation stopped making progress','failed':'Investigation could not finish',
+        'error':'Investigation could not finish','needs_attention':'Investigation needs attention',
+        'unavailable':'Last saved step: '+LABELS[step]}.get(phase,LABELS[step]))
+    return {'step': step, 'message': message, 'temporal_status': temporal, 'phase': phase,
         'terminal': phase in TERMINAL, 'can_stop': phase not in TERMINAL,
         'activity': activity, 'last_activity_at': latest,
         'model': config.get('model'), 'limits': {k: config.get(k) for k in
