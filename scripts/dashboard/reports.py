@@ -1,12 +1,19 @@
 """Display only registry-owned artifacts, pinned to their saved content."""
 import hashlib
+import json
 from .catalog import DashboardError
 from .storage import read_json, read_owned
 
 
 def registry(job):
-    value = read_json(job.workspace, 'plan/artifact-registry.json', {})
-    return value.get('artifacts', {})
+    path = job.workspace/'plan/artifact-registry.json'
+    if not path.exists(): return {}
+    try:
+        value = json.loads(read_owned(job.workspace, 'plan/artifact-registry.json', 8_000_000))
+        if not isinstance(value.get('artifacts'), dict): raise ValueError('invalid registry')
+        return value['artifacts']
+    except (ValueError, AttributeError):
+        raise DashboardError('REGISTRY_INVALID', 'The saved artifact registry needs attention.', 409) from None
 
 
 def snapshot(job, identifier):
@@ -32,7 +39,7 @@ def reports(job):
         summaries.append({'id': identifier, 'label': artifact['label'], 'title': draft['title'],
             'severity': draft.get('severity'), 'verification': metadata.get('verification_status', 'unverified'),
             'report_status': metadata.get('report_status', 'draft'), 'revision': latest['revision'],
-            'caveats': metadata.get('verification_rationale', ''), 'cvss': metadata.get('cvss_score')})
+            'caveats': metadata.get('verification_rationale', '') if isinstance(metadata.get('verification_rationale', ''), str) else '', 'cvss': metadata.get('cvss_score')})
     candidates = [(key, a) for key, a in artifacts.items() if a['draft']['kind'] == 'assessment_report' and a.get('revisions')]
     if len(candidates) != 1:
         return {'report': None, 'findings': summaries}
