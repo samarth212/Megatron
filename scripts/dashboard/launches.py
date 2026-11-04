@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import jobs
 from .catalog import DashboardError, target
 from .storage import read_json, tail_events
@@ -49,6 +50,7 @@ class Launches:
             record = {'request_id': identifier, 'target': selected['id'], 'policy': payload['policy'],
                 'created_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'phase': 'claimed'}
             jobs.atomic_json(marker, record)
+            process = None
             try:
                 output = directory/(identifier+'.log')
                 fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -62,7 +64,14 @@ class Launches:
                 jobs.atomic_json(marker, record)
             except OSError:
                 record.update(phase='failed', code='LAUNCH_PROCESS_FAILED'); jobs.atomic_json(marker, record)
+            if process is not None and hasattr(process, 'wait'):
+                threading.Thread(target=self._reap, args=(process, marker, record), daemon=True).start()
             return self.view(identifier)
+
+    def _reap(self, process, marker, record):
+        code = process.wait()
+        jobs.atomic_json(marker, {**record, 'phase': 'exited', 'returncode': code,
+            'code': 'LAUNCH_PROCESS_EXITED' if code else None})
 
     def view(self, identifier):
         try: jobs.validate_id(identifier)
@@ -72,6 +81,16 @@ class Launches:
         saved = read_json(self.root/'.local/launches'/identifier, 'result.json', {})
         events = tail_events(self.root/'.local/launches'/identifier, 'events.jsonl')
         phase = saved.get('phase', record['phase'])
+        if phase in {'claimed', 'spawned', 'starting'} and record.get('pid'):
+            try:
+                check = subprocess.run(['ps', '-p', str(record['pid']), '-o', 'command='],
+                    capture_output=True, text=True, timeout=2)
+                if check.returncode or identifier not in check.stdout or 'scripts/start.py' not in check.stdout:
+                    phase = 'interrupted'
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if record['phase'] in {'exited', 'failed'} and phase not in {'submitted', 'failed'}:
+            phase = 'interrupted'
         stage = saved.get('stage') or (events[-1].get('stage') if events else 'validate')
         return {'request_id': identifier, 'target': record['target'], 'created_at': record['created_at'],
             'phase': phase, 'job_id': saved.get('job_id'), 'stage': stage,

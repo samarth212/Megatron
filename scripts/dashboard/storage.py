@@ -7,6 +7,8 @@ from .catalog import DashboardError
 
 
 def read_owned(base, relative, maximum=1_000_000):
+    if Path(base).is_symlink():
+        raise DashboardError('INVALID_ARTIFACT', 'Artifact root is not owned by this job.', 404)
     base = Path(base).resolve()
     relative = Path(relative)
     if relative.is_absolute() or '..' in relative.parts:
@@ -34,6 +36,7 @@ def read_json(base, relative, default=None):
 
 def tail_events(base, relative, maximum=65536):
     """Tail only a regular owned log, without loading a whole engagement history."""
+    if Path(base).is_symlink(): return []
     base = Path(base).resolve(); path = base/relative
     if path.is_symlink() or not path.resolve().is_relative_to(base):
         return []
