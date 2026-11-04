@@ -2,7 +2,7 @@
 import hashlib
 import json
 from .catalog import DashboardError
-from .storage import read_json, read_owned
+from .storage import read_owned
 
 
 def registry(job):

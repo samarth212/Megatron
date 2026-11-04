@@ -1,7 +1,6 @@
 """Durable launcher admission. A disconnected browser never owns the child process."""
 import datetime as dt
 import fcntl
-import json
 import os
 import subprocess
 import sys

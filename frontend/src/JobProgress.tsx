@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Circle, Square, Timer, Radio, FileCheck2 } from 'lucide-react';
+import { Check, Square, Timer, Radio, FileCheck2 } from 'lucide-react';
 import type { Job, Step } from './types';
 const steps: { id: Step; label: string }[] = [
   { id: 'preparing', label: 'Prepare' },
