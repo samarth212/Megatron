@@ -1,7 +1,7 @@
 import { ArrowUpRight, Clock3, Plus } from 'lucide-react';
 import type { HistoryJob } from './types';
-export function RunHistory({ jobs, selected, onSelect, onNew }: { jobs: HistoryJob[]; selected: string | null; onSelect: (id: string) => void; onNew: () => void }) {
-  return <aside className="panel history" aria-label="Run history"><div className="row"><h2>Recent runs</h2><button className="icon-button" onClick={onNew} aria-label="New investigation"><Plus size={16}/></button></div>
+export function RunHistory({ jobs, selected, onSelect, onNew, preparing = false }: { preparing?: boolean; jobs: HistoryJob[]; selected: string | null; onSelect: (id: string) => void; onNew: () => void }) {
+  return <aside className="panel history" aria-label="Run history"><div className="row"><h2>Recent runs</h2><button className="icon-button" disabled={preparing} onClick={onNew} aria-label="New investigation"><Plus size={16}/></button></div>
     <p className="muted history-caption">Your work stays here.</p>
     {jobs.length ? <div className="history-list">{jobs.map((job, index) => <button key={job.id} className={`history-item ${job.id === selected ? 'selected' : ''}`} onClick={() => onSelect(job.id)} aria-pressed={job.id === selected}>
       <span className="row"><strong>SeedMoney <span className="muted">/{String(jobs.length-index).padStart(2, '0')}</span></strong><ArrowUpRight size={14}/></span>

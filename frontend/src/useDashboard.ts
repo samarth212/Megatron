@@ -33,6 +33,18 @@ export function useDashboard() {
     return () => controller.abort();
   }, [generation]);
   useEffect(() => {
+    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const result = await api<{ jobs: HistoryJob[] }>('/jobs', undefined, controller.signal);
+        if (!controller.signal.aborted) setHistory(result.jobs);
+      } catch { /* The selected job query owns the connection indicator. */ }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 10000);
+    };
+    timer = setTimeout(refresh, 10000);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, []);
+  useEffect(() => {
     if (!launchId) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {

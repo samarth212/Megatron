@@ -15,7 +15,7 @@ export function App() {
       {preparing && <><LaunchProgress launch={launch}/>{['failed', 'exited', 'interrupted'].includes(launch.phase) && <button className="ghost" onClick={dashboard.newRun}>Back to target selection</button>}</>}
       {dashboard.selectedJob && !job && <section className="panel"><p role="status" className="muted">Reconnecting to your investigation…</p></section>}
       {job && <><JobProgress job={job} stopping={dashboard.stopping} onStop={dashboard.stop}/><ActivityFeed job={job}/>{job.terminal && <ReportSection key={job.id} jobId={job.id} ready={['ready_for_review', 'completed_scope'].includes(job.phase)}/>}</>}
-    </div><RunHistory jobs={dashboard.history} selected={dashboard.selectedJob} onSelect={dashboard.select} onNew={dashboard.newRun}/></div>
+    </div><RunHistory jobs={dashboard.history} selected={dashboard.selectedJob} onSelect={dashboard.select} onNew={dashboard.newRun} preparing={dashboard.starting}/></div>
     <div className="connection-note"><span className={`connection-dot ${dashboard.error ? 'offline' : ''}`}/>{dashboard.error ? 'Connection needs attention' : dashboard.connectedAt ? 'Connected to your local workspace' : 'Connecting…'}<span>Refresh-safe. Jobs run independently.</span></div>
   </Layout>;
 }
