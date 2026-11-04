@@ -32,7 +32,12 @@ export function useDashboard() {
   const [targets, setTargets] = useState<Target[]>([]);
   const [history, setHistory] = useState<HistoryJob[]>([]);
   const [target, setTarget] = useState('seedmoney');
-  const [approved, setApproved] = useState(false);
+  const [approvedPolicy, setApprovedPolicy] = useState<string | null>(null);
+  const approved =
+    approvedPolicy !== null && approvedPolicy === targets.find((t) => t.id === target)?.policy;
+  function setApproved(value: boolean) {
+    setApprovedPolicy(value ? targets.find((t) => t.id === target)?.policy || null : null);
+  }
   // Selection and its snapshot change in one update. Controls never see a new ID with old data.
   const [view, setView] = useState<View>(() => ({ id: initialJob(), data: null }));
   const viewRef = useRef(view);
@@ -165,12 +170,15 @@ export function useDashboard() {
           result.id !== selectedJob ||
           result.diagnostics.job_id !== selectedJob ||
           result.diagnostics.workflow_id !== 'megatron-launch-' + selectedJob
-        )
+        ) {
+          viewRef.current = { id: selectedJob, data: null };
+          setView(viewRef.current);
           throw new ApiError(
             'Job status belongs to a different run. Controls are blocked.',
             'IDENTITY_MISMATCH',
             409,
           );
+        }
         const next = { id: selectedJob, data: result };
         viewRef.current = next;
         setView(next);
