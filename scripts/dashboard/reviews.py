@@ -1,6 +1,5 @@
 """Local human decisions tied to exact assessment bytes. Never submits a report."""
 import datetime as dt
-import fcntl
 import uuid
 import jobs
 from .catalog import DashboardError

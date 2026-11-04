@@ -42,7 +42,7 @@ def progress(job, workflow):
     model = read_json(job.directory, 'gateway/state/model-counts.json', {})
     target = read_json(job.directory, 'gateway/state/target-counts.json', {})
     return {'step': step, 'message': LABELS[step], 'temporal_status': temporal, 'phase': phase,
-        'terminal': phase in TERMINAL, 'can_stop': phase not in TERMINAL and phase != 'unavailable',
+        'terminal': phase in TERMINAL, 'can_stop': phase not in TERMINAL,
         'activity': activity, 'last_activity_at': latest,
         'model': config.get('model'), 'limits': {k: config.get(k) for k in
             ['max_model_calls', 'max_target_requests', 'max_donor_reads', 'max_seconds']},

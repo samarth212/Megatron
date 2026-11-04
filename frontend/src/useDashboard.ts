@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, errorMessage } from './api';
+import { api, ApiError, errorMessage } from './api';
 import type { HistoryJob, Job, Launch, LaunchRequest, Target } from './types';
 function stored<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; } catch { return fallback; } }
 function save(key: string, value: unknown) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch { /* Job history also survives on the server. */ } }
@@ -40,15 +40,20 @@ export function useDashboard() {
         const result = await api<Launch>(`/launches/${encodeURIComponent(launchId)}`, undefined, controller.signal);
         if (controller.signal.aborted) return;
         setLaunch(result); setConnectedAt(Date.now());
-        if (result.phase === 'submitted' && result.job_id) { select(result.job_id); save('megatron.launch', null); return; }
+        if (result.phase === 'submitted' && result.job_id) { select(result.job_id); save('megatron.launch', null); pending.current = null; setLaunchId(null); return; }
         if (['failed', 'exited', 'interrupted'].includes(result.phase)) return;
-      } catch (error) { if (!controller.signal.aborted) setError(errorMessage(error)); }
+      } catch (error) { if (!controller.signal.aborted) {
+        if (error instanceof ApiError && error.status === 404) { setLaunchId(null); setError('No saved launch was found. Start again to retry the same request safely.'); return; }
+        setError(errorMessage(error));
+      } }
       if (!controller.signal.aborted) timer = setTimeout(poll, 3000);
     };
     void poll(); return () => { controller.abort(); clearTimeout(timer); };
   }, [launchId, generation, select]);
+  const previousJob = useRef(selectedJob);
   useEffect(() => {
-    setJob(null); if (!selectedJob) return;
+    if (previousJob.current !== selectedJob) { setJob(null); previousJob.current = selectedJob; }
+    if (!selectedJob) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
