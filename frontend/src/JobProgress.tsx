@@ -28,6 +28,7 @@ export function JobProgress({
   useEffect(() => setConfirm(false), [job.id]);
   const active = steps.findIndex((s) => s.id === job.step);
   const finished = ['ready_for_review', 'completed_scope'].includes(job.phase);
+  const notStarted = ['not_started', 'not_configured'].includes(job.phase);
   const stopped = ['cancelled', 'interrupted'].includes(job.phase);
   const end = job.terminal && job.last_activity_at ? job.last_activity_at * 1000 : now;
   const start =
@@ -38,17 +39,19 @@ export function JobProgress({
     <section className="panel run-panel" aria-labelledby="run-title">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">SEEDMONEY / INVESTIGATION</p>
+          <p className="eyebrow">SEEDMONEY / {job.id}</p>
           <h2 id="run-title">
-            {finished
-              ? 'The evidence is in.'
-              : job.phase === 'unavailable'
-                ? 'Checking the connection.'
-                : stopped
-                  ? 'Investigation stopped.'
-                  : job.terminal
-                    ? 'This run needs a look.'
-                    : 'Work is underway.'}
+            {notStarted
+              ? 'This job has not run.'
+              : finished
+                ? 'The evidence is in.'
+                : job.phase === 'unavailable'
+                  ? 'Checking the connection.'
+                  : stopped
+                    ? 'Investigation stopped.'
+                    : job.terminal
+                      ? 'This run needs a look.'
+                      : 'Work is underway.'}
           </h2>
         </div>
         <span
@@ -62,11 +65,17 @@ export function JobProgress({
         {steps.map((step, index) => (
           <li
             key={step.id}
-            className={index < active ? 'done' : index === active ? 'current' : ''}
-            aria-current={index === active ? 'step' : undefined}
+            className={
+              !notStarted && index < active
+                ? 'done'
+                : !notStarted && index === active
+                  ? 'current'
+                  : ''
+            }
+            aria-current={!notStarted && index === active ? 'step' : undefined}
           >
             <span className="step-icon">
-              {index < active ? <Check size={14} /> : <span>{index + 1}</span>}
+              {!notStarted && index < active ? <Check size={14} /> : <span>{index + 1}</span>}
             </span>
             <span>{step.label}</span>
           </li>
@@ -79,15 +88,17 @@ export function JobProgress({
         <div>
           <h3>{job.message}</h3>
           <p>
-            {job.phase === 'unavailable'
-              ? 'This is the last saved stage. Live activity is not confirmed.'
-              : job.phase === 'completed_scope'
-                ? 'The bounded investigation finished. No verified High/Critical goal was claimed.'
-                : finished
-                  ? 'Read the findings and limitations before making your decision.'
-                  : job.terminal
-                    ? 'Saved work is preserved. Open diagnostics for the run identifiers.'
-                    : 'Agents work independently of this browser. You can leave and come back.'}
+            {notStarted
+              ? 'Opening a saved job does not launch it. Choose New investigation to authorize a fresh run.'
+              : job.phase === 'unavailable'
+                ? 'This is the last saved stage. Live activity is not confirmed.'
+                : job.phase === 'completed_scope'
+                  ? 'The bounded investigation finished. No verified High/Critical goal was claimed.'
+                  : finished
+                    ? 'Read the findings and limitations before making your decision.'
+                    : job.terminal
+                      ? 'Saved work is preserved. Open diagnostics for the run identifiers.'
+                      : 'Agents work independently of this browser. You can leave and come back.'}
           </p>
         </div>
       </div>
@@ -126,7 +137,9 @@ export function JobProgress({
       <div className="run-bottom">
         <span className="muted">
           <Timer size={13} />
-          {Number.isFinite(start) ? duration((end - start) / 1000) : '—'} elapsed
+          {notStarted
+            ? 'Not started'
+            : `${Number.isFinite(start) ? duration((end - start) / 1000) : '—'} elapsed`}
           {!job.terminal && job.deadline ? ` · ${duration(job.deadline - now / 1000)} left` : ''}
         </span>
         {job.can_stop && (
@@ -138,7 +151,7 @@ export function JobProgress({
       </div>
       {confirm && !stopping && (
         <div className="stop-confirm" role="group" aria-label="Confirm stop">
-          <p>Stop this investigation? Saved evidence stays available.</p>
+          <p>Stop run {job.id}? Saved evidence stays available.</p>
           <button onClick={() => setConfirm(false)}>Keep running</button>
           <button
             className="danger"
