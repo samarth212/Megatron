@@ -12,7 +12,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) controller.abort();
-  const timer = setTimeout(abort, 20000);
+  const timer = setTimeout(abort, timeoutMs);
   try {
     const response = await fetch(`/api/dashboard${path}`, {
       method: body === undefined ? 'GET' : 'POST',

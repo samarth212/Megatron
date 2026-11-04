@@ -13,6 +13,7 @@ class JobViews:
         self.lock = threading.Lock()
         self.cache = {}
         self.query_locks = {}
+        self.versions = {}
 
     def job(self, identifier):
         try:
@@ -38,17 +39,26 @@ class JobViews:
                 continue
         return sorted(result, key=lambda r: r.get('created_at') or '', reverse=True)[:100]
 
+    def invalidate(self, identifier):
+        with self.lock:
+            self.versions[identifier] = self.versions.get(identifier,0)+1
+            self.cache.pop(identifier,None)
+
     def detail(self, identifier):
         job = self.job(identifier)
         with self.lock:
             query_lock = self.query_locks.setdefault(identifier, threading.Lock())
         with query_lock:
-            cached = self.cache.get(identifier)
+            with self.lock:
+                version = self.versions.get(identifier,0)
+                cached = self.cache.get(identifier)
             if cached and time.monotonic()-cached[0] < 3:
                 workflow = cached[1]
             else:
                 workflow = self.workflow(job)
-                self.cache[identifier] = (time.monotonic(), workflow)
+                with self.lock:
+                    if version == self.versions.get(identifier,0):
+                        self.cache[identifier] = (time.monotonic(), workflow)
         if workflow.get('job_id',job.id) != job.id or workflow.get('workflow_id','megatron-launch-'+job.id) != 'megatron-launch-'+job.id:
             workflow = {'phase':'unavailable'}
         view = {'id': job.id, 'target': 'seedmoney',
@@ -56,7 +66,8 @@ class JobViews:
             **progress(job, workflow),
             'diagnostics': {'job_id': job.id, 'workflow_id': 'megatron-launch-'+job.id,
                 'phase': workflow.get('phase', 'unavailable')}}
-        if view['phase'] != 'unavailable':
-            jobs.atomic_json(self.root/'.local/dashboard/status'/f'{job.id}.json', {
+        with self.lock:
+            if view['phase'] != 'unavailable' and version == self.versions.get(identifier,0):
+                jobs.atomic_json(self.root/'.local/dashboard/status'/f'{job.id}.json', {
                 k: view[k] for k in ['step', 'phase', 'temporal_status']})
         return view

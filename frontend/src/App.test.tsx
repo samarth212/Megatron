@@ -131,7 +131,7 @@ describe('operator flow', () => {
     await user.dblClick(start);
     await screen.findByRole('heading', { name: 'Work is underway.' });
     const starts = calls.filter((c) => c.path === '/launches' && c.body);
-    expect(starts.length).toBeGreaterThanOrEqual(1);
+    expect(starts).toHaveLength(1);
     expect(new Set(starts.map((c) => c.body?.request_id)).size).toBe(1);
     expect(starts[0].body).toMatchObject({
       target: 'seedmoney',
