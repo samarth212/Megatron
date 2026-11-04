@@ -93,7 +93,8 @@ class DashboardTests(unittest.TestCase):
     def test_changed_report_is_not_displayed_or_approved(self):
         report_fixture(self.job)
         (self.job.workspace/'report/security-assessment-report.md').write_text('changed')
-        with self.assertRaises(DashboardError):reports.reports(self.job)
+        result=reports.reports(self.job)
+        self.assertIsNone(result['report']);self.assertEqual(result['report_error']['code'],'REPORT_CHANGED')
 
     def test_traversal_symlink_large_files_and_partial_events(self):
         (self.root/'safe').write_text('safe')
@@ -156,3 +157,12 @@ class DashboardTests(unittest.TestCase):
         path.write_text('changed after verification')
         with self.assertRaisesRegex(DashboardError,'differs from the verifier'):
             reports.proof(self.job,'finding-one',proof[0]['id'])
+
+    def test_missing_assessment_retains_findings_and_blocks_approval(self):
+        report=report_fixture(self.job)
+        (self.job.workspace/'report/security-assessment-report.md').unlink()
+        result=reports.reports(self.job)
+        self.assertIsNone(result['report']);self.assertEqual(result['report_error']['code'],'ARTIFACT_UNAVAILABLE')
+        with self.assertRaises(DashboardError):
+            reviews.decide(self.job,{'decision':'approved','notes':'','report_id':report['id'],
+                'revision':report['revision'],'sha256':report['sha256']},self.state)
