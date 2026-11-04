@@ -24,6 +24,13 @@ test('start, reconnect, follow stages, review, and reload the saved decision', a
     await expect(page.getByRole('heading', { name: expected })).toBeVisible({ timeout: 15000 });
   }
   await expect(page.getByRole('heading', { name: 'Your call.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Evidence & finding details' }).click();
+  await page.getByRole('button', { name: 'controls.txt' }).click();
+  await expect(
+    page.getByText(
+      'POS: 200 synthetic fixture. NEG: 401 synthetic fixture. No network requests performed.',
+    ),
+  ).toBeVisible();
   await page.getByRole('radio', { name: /Request changes/ }).check();
   await page.getByLabel(/Review notes/).fill('Need another look at the negative control.');
   await page.getByRole('button', { name: 'Save review decision' }).click();

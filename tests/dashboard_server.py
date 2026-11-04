@@ -2,6 +2,7 @@
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import json
+import hashlib
 import shutil
 import sys
 import tempfile
@@ -36,7 +37,21 @@ def run():
                 rows += [{'id':'verify','workflow_stage':'verify','status':'completed' if next_stage != 'verifying' else 'pending'},
                     {'id':'report','workflow_stage':'report','status':'completed' if next_stage == 'review' else 'pending'}]
             jobs.atomic_json(job.workspace/'plan/opplan.json', {'objectives':rows})
-            if next_stage == 'review': report_fixture(job)
+            if next_stage == 'review':
+                report_fixture(job)
+                content='POS: 200 synthetic fixture. NEG: 401 synthetic fixture. No network requests performed.'
+                proof_path=job.workspace/'findings/evidence/controls.txt';proof_path.parent.mkdir(parents=True,exist_ok=True);proof_path.write_text(content)
+                body='## Evidence summary\n\nSynthetic controls only. This is not a real vulnerability claim.'
+                finding_path=job.workspace/'findings/synthetic-candidate.md';finding_path.write_text(body)
+                draft={'kind':'finding','title':'Synthetic access-control candidate','body':body,'severity':'low',
+                    'metadata':{'verification_status':'unverified','report_status':'complete',
+                        'verification_rationale':'Offline fixture only. No live vulnerability was tested.',
+                        'verified_evidence_hashes':{'findings/evidence/controls.txt':hashlib.sha256(content.encode()).hexdigest()}}}
+                registry_path=job.workspace/'plan/artifact-registry.json';registry=json.loads(registry_path.read_text())
+                registry['artifacts']['finding-fixture']={'label':'FIND-01','draft':draft,'revisions':[{
+                    'revision':1,'draft':draft,'relative_path':'findings/synthetic-candidate.md',
+                    'markdown_sha256':hashlib.sha256(body.encode()).hexdigest(),'author':{'role':'finding_verifier'}}]}
+                jobs.atomic_json(registry_path,registry)
             api.jobs.cache.pop(job.id, None)
         class Actions(FakeActions):
             def configure(self):
