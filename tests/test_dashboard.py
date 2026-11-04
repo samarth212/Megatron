@@ -1,0 +1,105 @@
+"""Operator API fixtures: no Docker, provider calls or target requests."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jobs
+from launch_fixture import provision
+from launch_policy import validate
+from dashboard import catalog, reports, reviews
+from dashboard.catalog import DashboardError
+from dashboard.api import DashboardAPI
+from dashboard.storage import read_owned, tail_events
+
+
+def report_fixture(job):
+    body = '# Synthetic assessment\n\nNo actual vulnerability claim.'
+    draft = {'kind': 'assessment_report', 'title': 'Synthetic assessment', 'body': body, 'metadata': {}}
+    revision = {'revision': 1, 'relative_path': 'report/security-assessment-report.md',
+        'markdown_sha256': sha256(body.encode()).hexdigest(), 'draft': draft}
+    path = job.workspace/revision['relative_path'];path.parent.mkdir(parents=True,exist_ok=True);path.write_text(body)
+    jobs.atomic_json(job.workspace/'plan/artifact-registry.json', {'artifacts': {'report-one': {
+        'label': 'REPORT-01', 'draft': draft, 'revisions': [revision]}}})
+    return reports.reports(job)['report']
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.root = Path(tmp.name)
+        provision(self.root)
+        self.targets = {'seedmoney': {'id':'seedmoney','name':'SeedMoney','program':'fixture'}}
+        p = patch.dict(catalog.TARGETS, self.targets, clear=True);p.start();self.addCleanup(p.stop)
+        self.job = jobs.create(self.root, 'fixture', 'job-one')
+        self.state = {'phase': 'ready_for_review'}
+        self.spawn = Mock(return_value=SimpleNamespace(pid=12345))
+        self.stop = Mock(return_value=(200, {}))
+        self.api = DashboardAPI(self.root, lambda _: self.state, self.stop, self.spawn)
+
+    def test_catalog_has_no_provider_secrets(self):
+        _, data = self.api.dispatch('GET', '/api/dashboard/catalog')
+        text = json.dumps(data)
+        self.assertNotIn('synthetic-secret-key', text);self.assertNotIn('provider.invalid', text)
+        self.assertTrue(data['targets'][0]['available'])
+
+    def test_double_start_uses_one_process_and_one_request(self):
+        payload = {'request_id':'request-one','target':'seedmoney','approved':True,
+            'policy':validate(self.root, 'fixture')['fingerprint']}
+        first = self.api.dispatch('POST','/api/dashboard/launches',payload)
+        second = self.api.dispatch('POST','/api/dashboard/launches',payload)
+        self.assertEqual(first,second);self.assertEqual(self.spawn.call_count,1)
+        arguments = self.spawn.call_args.args[0]
+        self.assertIn('--policy-sha256',arguments);self.assertIn('scripts/start.py',arguments)
+        self.assertTrue(self.spawn.call_args.kwargs['start_new_session'])
+
+    def test_unapproved_unknown_and_changed_policy_never_spawn(self):
+        base = {'request_id':'request-one','target':'seedmoney','approved':True,'policy':'a'*64}
+        for change in [{'approved':False},{'target':'other'},{'policy':'b'*64},{'command':'anything'}]:
+            with self.subTest(change=change),self.assertRaises(DashboardError):
+                self.api.dispatch('POST','/api/dashboard/launches',{**base,**change})
+        self.spawn.assert_not_called()
+
+    def test_target_is_checked_for_every_job(self):
+        other = jobs.create(self.root, 'local-lab', 'job-other')
+        with self.assertRaises(DashboardError):self.api.dispatch('GET',f'/api/dashboard/jobs/{other.id}')
+
+    def test_stop_targets_only_selected_job(self):
+        self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',{})
+        self.stop.assert_called_once_with(self.job)
+
+    def test_review_is_revision_bound_and_repeated_save_is_idempotent(self):
+        report = report_fixture(self.job)
+        payload = {'decision':'approved','notes':'','report_id':report['id'],
+            'revision':report['revision'],'sha256':report['sha256']}
+        one = self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/reviews',payload)[1]
+        two = self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/reviews',payload)[1]
+        self.assertEqual(one,two);self.assertEqual(len(reviews.history(self.job)),1)
+        with self.assertRaises(DashboardError):
+            self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/reviews',{**payload,'sha256':'old'})
+
+    def test_live_report_cannot_be_approved_and_rejection_needs_notes(self):
+        report=report_fixture(self.job)
+        payload={'decision':'approved','notes':'','report_id':report['id'],'revision':1,'sha256':report['sha256']}
+        self.state['phase']='waiting'
+        with self.assertRaises(DashboardError):self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/reviews',payload)
+        self.state['phase']='ready_for_review'
+        with self.assertRaises(DashboardError):self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/reviews',{**payload,'decision':'rejected'})
+
+    def test_changed_report_is_not_displayed_or_approved(self):
+        report_fixture(self.job)
+        (self.job.workspace/'report/security-assessment-report.md').write_text('changed')
+        with self.assertRaises(DashboardError):reports.reports(self.job)
+
+    def test_traversal_symlink_large_files_and_partial_events(self):
+        (self.root/'safe').write_text('safe')
+        (self.root/'link').symlink_to(self.root/'safe')
+        for name in ['../outside','link']:
+            with self.assertRaises(DashboardError):read_owned(self.root,name)
+        with self.assertRaises(DashboardError):read_owned(self.root,'safe',maximum=2)
+        (self.root/'events').write_text('{"type":"one"}\n{"type":')
+        self.assertEqual(tail_events(self.root,'events'),[{'type':'one'}])
