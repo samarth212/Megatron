@@ -39,6 +39,7 @@ class DashboardAPI:
                 expected = {'job_id':job.id,'workflow_id':'megatron-launch-'+job.id}
                 if payload != expected:
                     raise DashboardError('STOP_IDENTITY_MISMATCH', 'Selection changed. Confirm Stop for this exact job.',409)
+                self.jobs.invalidate(job.id)
                 state = self.workflow(job)
                 if state.get('job_id',job.id) != job.id or state.get('workflow_id',expected['workflow_id']) != expected['workflow_id']:
                     raise DashboardError('STOP_IDENTITY_MISMATCH','Workflow status belongs to another run. Nothing was stopped.',409)
@@ -50,7 +51,7 @@ class DashboardAPI:
                 if phase not in ACTIVE:
                     raise DashboardError('STOP_UNCONFIRMED','Live job status is unavailable. No stop was confirmed.',503)
                 code, result = self.stop(job)
-                self.jobs.cache.pop(job.id, None)
+                self.jobs.invalidate(job.id)
                 if code != 200:
                     raise DashboardError('STOP_UNCONFIRMED', 'Could not request a stop. Inspect job diagnostics.',503)
                 if isinstance(result.get('output'),str):

@@ -206,3 +206,15 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(DashboardError):
             self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',
                 {'job_id':self.job.id,'workflow_id':'megatron-launch-'+self.job.id})
+
+    def test_status_started_before_stop_cannot_repopulate_invalidated_cache(self):
+        import threading
+        started=threading.Event();release=threading.Event()
+        def delayed(job):
+            started.set();release.wait(timeout=3)
+            return {'phase':'waiting','job_id':job.id}
+        self.api.jobs.workflow=delayed
+        thread=threading.Thread(target=self.api.jobs.detail,args=(self.job.id,))
+        thread.start();self.assertTrue(started.wait(timeout=2))
+        self.api.jobs.invalidate(self.job.id);release.set();thread.join(timeout=3)
+        self.assertFalse(thread.is_alive());self.assertNotIn(self.job.id,self.api.jobs.cache)

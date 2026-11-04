@@ -262,6 +262,8 @@ export function useDashboard() {
       const result = await api<{ job_id: string; status: string }>(
         `/jobs/${encodeURIComponent(requestedId)}/stop`,
         { job_id: requestedId, workflow_id: workflowId },
+        undefined,
+        35000,
       );
       if (
         result.job_id !== requestedId ||
