@@ -103,3 +103,32 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(DashboardError):read_owned(self.root,'safe',maximum=2)
         (self.root/'events').write_text('{"type":"one"}\n{"type":')
         self.assertEqual(tail_events(self.root,'events'),[{'type':'one'}])
+
+    def test_policy_pin_is_checked_again_inside_the_launcher(self):
+        from start import launch, LaunchError
+        from test_start import FakeActions
+        FakeActions.calls=[]
+        with self.assertRaises(LaunchError) as caught:
+            launch(self.root,program='fixture',approved=True,request_id='changed-policy',
+                policy_sha256='0'*64,actions_factory=FakeActions,emit=lambda _:None)
+        self.assertEqual(caught.exception.code,'POLICY_CHANGED')
+        self.assertEqual(FakeActions.calls,[])
+        self.assertEqual(len(list((self.root/'.local/jobs').glob('*/job.json'))),1)
+
+    def test_bad_registry_and_symlink_workspace_are_explicit_failures(self):
+        report_fixture(self.job)
+        (self.job.workspace/'plan/artifact-registry.json').write_text('invalid json')
+        with self.assertRaisesRegex(DashboardError,'registry needs attention'):
+            reports.reports(self.job)
+        (self.root/'outside').mkdir()
+        (self.root/'linked-root').symlink_to(self.root/'outside',target_is_directory=True)
+        with self.assertRaises(DashboardError):read_owned(self.root/'linked-root','anything')
+
+    def test_scope_completion_and_unavailable_status_remain_distinct(self):
+        self.state['phase']='completed_scope'
+        done=self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')[1]
+        self.assertTrue(done['terminal']);self.assertEqual(done['step'],'review')
+        self.api.jobs.cache.clear();self.state['phase']='unavailable'
+        unknown=self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')[1]
+        self.assertFalse(unknown['terminal']);self.assertTrue(unknown['can_stop'])
+        self.assertEqual(unknown['temporal_status'],'Status unavailable')
