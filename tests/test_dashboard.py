@@ -139,15 +139,20 @@ class DashboardTests(unittest.TestCase):
         report_fixture(self.job)
         registry_path=self.job.workspace/'plan/artifact-registry.json'
         registry=json.loads(registry_path.read_text())
-        report=registry['artifacts']['report-one']
+        report=json.loads(json.dumps(registry['artifacts']['report-one']))
+        report['revisions'][0]['draft']['kind']='finding'
+        report['revisions'][0]['relative_path']='findings/synthetic-finding.md'
+        (self.job.workspace/'findings/synthetic-finding.md').write_text(report['draft']['body'])
         report['revisions'][0]['author']={'role':'finding_verifier'}
         report['revisions'][0]['draft']['metadata']={'verified_evidence_hashes':{
             'findings/evidence/controls.txt':sha256(content.encode()).hexdigest(),
             '../../secrets/provider.json':'not-allowed'}}
+        report['draft']=report['revisions'][0]['draft']
+        registry['artifacts']['finding-one']=report
         jobs.atomic_json(registry_path,registry)
-        proof=reports.proof_index(self.job,'report-one')
+        proof=reports.proof_index(self.job,'finding-one')
         self.assertEqual(len(proof),1)
-        self.assertEqual(reports.proof(self.job,'report-one',proof[0]['id'])['content'],content)
+        self.assertEqual(reports.proof(self.job,'finding-one',proof[0]['id'])['content'],content)
         path.write_text('changed after verification')
         with self.assertRaisesRegex(DashboardError,'differs from the verifier'):
-            reports.proof(self.job,'report-one',proof[0]['id'])
+            reports.proof(self.job,'finding-one',proof[0]['id'])

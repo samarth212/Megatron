@@ -60,6 +60,7 @@ def document(job, identifier):
 
 def proof_index(job, identifier):
     artifact, _, _ = snapshot(job, identifier)
+    if artifact['draft']['kind'] != 'finding': return []
     verdicts = [r for r in artifact['revisions'] if r.get('author', {}).get('role')
         in {'finding_verifier', 'verifier', 'validator'}]
     hashes = verdicts[-1]['draft'].get('metadata', {}).get('verified_evidence_hashes', {}) if verdicts else {}
