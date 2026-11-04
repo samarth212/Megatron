@@ -132,3 +132,22 @@ class DashboardTests(unittest.TestCase):
         unknown=self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')[1]
         self.assertFalse(unknown['terminal']);self.assertTrue(unknown['can_stop'])
         self.assertEqual(unknown['temporal_status'],'Status unavailable')
+
+    def test_verifier_proof_is_hash_pinned_and_cannot_read_other_paths(self):
+        content='Synthetic positive control; synthetic negative control.'
+        path=self.job.workspace/'findings/evidence/controls.txt';path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content)
+        report_fixture(self.job)
+        registry_path=self.job.workspace/'plan/artifact-registry.json'
+        registry=json.loads(registry_path.read_text())
+        report=registry['artifacts']['report-one']
+        report['revisions'][0]['author']={'role':'finding_verifier'}
+        report['revisions'][0]['draft']['metadata']={'verified_evidence_hashes':{
+            'findings/evidence/controls.txt':sha256(content.encode()).hexdigest(),
+            '../../secrets/provider.json':'not-allowed'}}
+        jobs.atomic_json(registry_path,registry)
+        proof=reports.proof_index(self.job,'report-one')
+        self.assertEqual(len(proof),1)
+        self.assertEqual(reports.proof(self.job,'report-one',proof[0]['id'])['content'],content)
+        path.write_text('changed after verification')
+        with self.assertRaisesRegex(DashboardError,'differs from the verifier'):
+            reports.proof(self.job,'report-one',proof[0]['id'])
