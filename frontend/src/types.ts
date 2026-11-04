@@ -30,6 +30,7 @@ export type Job = HistoryJob & {
   message: string;
   terminal: boolean;
   can_stop: boolean;
+  stop_requested?: boolean;
   model?: string;
   deadline?: number;
   limits: Limits;

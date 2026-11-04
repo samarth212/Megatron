@@ -56,7 +56,12 @@ export function App() {
           )}
           {job && (
             <>
-              <JobProgress job={job} stopping={dashboard.stopping} onStop={dashboard.stop} />
+              <JobProgress
+                key={job.id}
+                job={job}
+                stopping={dashboard.stopping}
+                onStop={() => dashboard.stop(job.id)}
+              />
               <ActivityFeed job={job} />
               {job.terminal && (
                 <ReportSection
