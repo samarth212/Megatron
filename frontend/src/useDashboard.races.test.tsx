@@ -165,3 +165,25 @@ it('refuses a stale stop callback after navigation', async () => {
   });
   expect(calls).toEqual([]);
 });
+
+it('requires new consent if the displayed launch policy changes', async () => {
+  let policy = 'a'.repeat(64);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      response(
+        url.endsWith('/catalog')
+          ? { targets: [{ id: 'seedmoney', name: 'SeedMoney', available: true, policy }] }
+          : { jobs: [] },
+      ),
+    ),
+  );
+  const { result } = renderHook(useDashboard);
+  await waitFor(() => expect(result.current.targets).toHaveLength(1));
+  act(() => result.current.setApproved(true));
+  expect(result.current.approved).toBe(true);
+  policy = 'b'.repeat(64);
+  act(() => result.current.reconnect());
+  await waitFor(() => expect(result.current.targets[0].policy).toBe(policy));
+  expect(result.current.approved).toBe(false);
+});
