@@ -27,9 +27,16 @@ configured model and limits come from the local launch profile; the UI cannot
 expand scope, change the provider, or increase allowances.
 
 Refreshing, disconnecting, or closing the browser does not stop execution.
-Reopen a run from **Recent runs**. Repeated delivery of one start request uses
+Reopen a run from **Recent runs**. History selection is read-only: it never
+starts or resumes an investigation. Configured jobs with no workflow show **Not
+started** and have no Stop control. Run identifiers remain stable when history
+changes. Repeated delivery of one start request uses
 one saved request identity. A deliberate new investigation creates a fresh job.
-**Stop investigation** targets only the selected job. Keep the page open until
+**Stop investigation** confirms the displayed run identifier. The request pins
+both job and workflow identity; changing selection dismisses its confirmation.
+Pending stop state and errors stay attached to that run, including when a response
+arrives after you navigate elsewhere. Native not-started or already-finished
+responses are never relabelled as a successful stop. Keep the page open until
 Temporal confirms the stop; an unavailable service is not a confirmed stop.
 
 ## Reports and decisions
