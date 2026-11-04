@@ -40,6 +40,8 @@ class DashboardAPI:
                 if payload != expected:
                     raise DashboardError('STOP_IDENTITY_MISMATCH', 'Selection changed. Confirm Stop for this exact job.',409)
                 state = self.workflow(job)
+                if state.get('job_id',job.id) != job.id or state.get('workflow_id',expected['workflow_id']) != expected['workflow_id']:
+                    raise DashboardError('STOP_IDENTITY_MISMATCH','Workflow status belongs to another run. Nothing was stopped.',409)
                 phase = state.get('phase','unavailable')
                 if phase in NOT_STARTED:
                     raise DashboardError('JOB_NOT_STARTED','This job has never started. Nothing was stopped.',409)

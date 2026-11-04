@@ -190,3 +190,19 @@ class DashboardTests(unittest.TestCase):
             self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',
                 {'job_id':'job-other','workflow_id':'megatron-launch-job-other'})
         self.stop.assert_not_called()
+
+    def test_foreign_workflow_status_never_enables_stopping(self):
+        self.state.update(phase='waiting',job_id='job-other',workflow_id='megatron-launch-job-other')
+        view=self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')[1]
+        self.assertEqual(view['phase'],'unavailable');self.assertFalse(view['can_stop'])
+        with self.assertRaises(DashboardError):
+            self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',
+                {'job_id':self.job.id,'workflow_id':'megatron-launch-'+self.job.id})
+        self.stop.assert_not_called()
+
+    def test_native_not_started_response_is_not_a_successful_stop(self):
+        self.state['phase']='waiting'
+        self.stop.return_value=(200,{'output':json.dumps({'job_id':self.job.id,'status':'not_started','phase':'not_started'})})
+        with self.assertRaises(DashboardError):
+            self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',
+                {'job_id':self.job.id,'workflow_id':'megatron-launch-'+self.job.id})

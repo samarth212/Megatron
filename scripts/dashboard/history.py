@@ -4,7 +4,7 @@ import threading
 import jobs
 from .catalog import DashboardError, TARGETS
 from .storage import read_json
-from .progress import progress
+from .progress import progress, NOT_STARTED
 
 
 class JobViews:
@@ -32,7 +32,7 @@ class JobViews:
                 manifest = read_json(job.directory, 'job.json', {})
                 cached = read_json(self.root/'.local/dashboard/status', job.id+'.json', {})
                 result.append({'id': job.id, 'target': 'seedmoney', 'created_at': manifest.get('created_at'),
-                    'temporal_status': cached.get('temporal_status', 'Open to check status'),
+                    'temporal_status': ('Not started' if cached.get('phase') in NOT_STARTED else cached.get('temporal_status', 'Status not checked')),
                     'step': cached.get('step'), 'phase': cached.get('phase')})
             except DashboardError:
                 continue
@@ -49,6 +49,8 @@ class JobViews:
             else:
                 workflow = self.workflow(job)
                 self.cache[identifier] = (time.monotonic(), workflow)
+        if workflow.get('job_id',job.id) != job.id or workflow.get('workflow_id','megatron-launch-'+job.id) != 'megatron-launch-'+job.id:
+            workflow = {'phase':'unavailable'}
         view = {'id': job.id, 'target': 'seedmoney',
             'created_at': read_json(job.directory, 'job.json', {}).get('created_at'),
             **progress(job, workflow),
