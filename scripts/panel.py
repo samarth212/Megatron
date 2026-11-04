@@ -680,17 +680,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
     def _authed(self):
-        cookie = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
-        if 'bbtoken' in cookie and secretslib.compare_digest(cookie['bbtoken'].value, self.server.token):
+        try:
+            cookie = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
+        except http.cookies.CookieError:
+            return False
+        if 'bbtoken' in cookie and secretslib.compare_digest(cookie['bbtoken'].value.encode(), self.server.token.encode()):
             return True
         header = self.headers.get('X-Panel-Token', '')
-        return bool(header) and secretslib.compare_digest(header, self.server.token)
+        return bool(header) and secretslib.compare_digest(header.encode(), self.server.token.encode())
 
     def _dashboard(self, method, path, payload=None):
         from dashboard.api import DashboardAPI
@@ -721,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
             from dashboard.catalog import DashboardError
             qs = urllib.parse.parse_qs(parsed.query)
             tok = (qs.get('token') or [''])[0]
-            if tok and secretslib.compare_digest(tok, self.server.token):
+            if tok and secretslib.compare_digest(tok.encode(), self.server.token.encode()):
                 cookie = 'bbtoken=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000' % self.server.token
                 self._send(303, b'', extra={'Set-Cookie': cookie, 'Location': parsed.path})
                 return
@@ -760,11 +764,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, json.dumps({'error': 'Cross-origin actions are blocked.'}))
             return
         try:
+            if self.headers.get('Transfer-Encoding'): raise ValueError('chunked bodies are not accepted')
             length = int(self.headers.get('Content-Length', 0) or 0)
             if not 0 <= length <= 16384: raise ValueError('body too large')
             if self.headers.get_content_type() != 'application/json': raise ValueError('json required')
             payload = json.loads(self.rfile.read(length) or b'{}')
         except ValueError:
+            self.close_connection = True
             self._send(400, json.dumps({'error': 'bad json'}))
             return
         if not isinstance(payload, dict):

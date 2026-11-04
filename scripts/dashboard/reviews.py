@@ -21,8 +21,10 @@ def history(job):
 def decide(job, payload, workflow):
     if set(payload) != {'decision', 'notes', 'report_id', 'revision', 'sha256'}:
         raise DashboardError('INVALID_REVIEW', 'Review the current report before saving a decision.')
-    if payload['decision'] not in DECISIONS or not isinstance(payload['notes'], str) or len(payload['notes']) > 4000:
+    if not isinstance(payload['decision'], str) or payload['decision'] not in DECISIONS or not isinstance(payload['notes'], str) or len(payload['notes']) > 4000:
         raise DashboardError('INVALID_REVIEW', 'Choose a decision and keep notes under 4,000 characters.')
+    if type(payload['revision']) is not int or payload['revision'] < 1 or not isinstance(payload['sha256'], str) or not isinstance(payload['report_id'], str):
+        raise DashboardError('INVALID_REVIEW', 'Review must identify the exact report revision.')
     if payload['decision'] != 'approved' and not payload['notes'].strip():
         raise DashboardError('NOTES_REQUIRED', 'Add a short reason for this decision.')
     if workflow.get('phase') not in {'ready_for_review', 'completed_scope'}:
