@@ -83,3 +83,69 @@ test('connection loss preserves the selected job and reconnects without relaunch
   const after = await page.request.get('/api/dashboard/jobs');
   expect((await after.json()).jobs.length).toBe(count);
 });
+
+test('opening a never-started run is read-only and never offers stop', async ({ page }) => {
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/api/dashboard/'))
+      writes.push(request.url());
+  });
+  await page.getByRole('button', { name: 'View run job-never-started', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'This job has not run.' })).toBeVisible();
+  await expect(page.locator('.run-panel .pill')).toHaveText('Not started');
+  await expect(page.getByRole('button', { name: 'Stop investigation' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'This job has not run.' })).toBeVisible();
+  const result = await page.request.get('/api/dashboard/jobs/job-never-started');
+  expect((await result.json()).phase).toBe('not_started');
+  expect(writes).toEqual([]);
+});
+
+test('a delayed stop reply cannot change another selected run', async ({ page }) => {
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Start investigation' }).click();
+  await expect(page.getByRole('button', { name: 'Stop investigation' })).toBeVisible();
+  const active = new URL(page.url()).searchParams.get('job')!;
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route(`**/api/dashboard/jobs/${active}/stop`, async (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.job_id).toBe(active);
+    const result = await route.fetch();
+    await gate;
+    await route.fulfill({ response: result });
+  });
+  await page.getByRole('button', { name: 'Stop investigation' }).click();
+  await page.getByRole('button', { name: 'Confirm stop' }).click();
+  await page.getByRole('button', { name: 'View run job-never-started', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'This job has not run.' })).toBeVisible();
+  const reply = page.waitForResponse((response) => response.url().endsWith(`/jobs/${active}/stop`));
+  release();
+  await reply;
+  await expect(page.locator('.run-panel .pill')).toHaveText('Not started');
+  await expect(page.getByRole('button', { name: 'Confirm stop' })).toHaveCount(0);
+  const untouched = await page.request.get('/api/dashboard/jobs/job-never-started');
+  expect((await untouched.json()).phase).toBe('not_started');
+});
+
+test('changing the selected run dismisses a stop confirmation without sending it', async ({
+  page,
+}) => {
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Start investigation' }).click();
+  await expect(page.getByRole('button', { name: 'Stop investigation' })).toBeVisible();
+  const active = new URL(page.url()).searchParams.get('job')!;
+  const stops: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/stop')) stops.push(request.url());
+  });
+  await page.getByRole('button', { name: 'Stop investigation' }).click();
+  await page.getByRole('button', { name: 'View run job-never-started', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'This job has not run.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm stop' })).toHaveCount(0);
+  expect(stops).toEqual([]);
+  const unchanged = await page.request.get(`/api/dashboard/jobs/${active}`);
+  expect((await unchanged.json()).phase).toBe('waiting');
+});
