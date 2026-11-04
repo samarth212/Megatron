@@ -12,6 +12,7 @@ class JobViews:
         self.root, self.workflow = root, workflow
         self.lock = threading.Lock()
         self.cache = {}
+        self.query_locks = {}
 
     def job(self, identifier):
         try:
@@ -40,6 +41,8 @@ class JobViews:
     def detail(self, identifier):
         job = self.job(identifier)
         with self.lock:
+            query_lock = self.query_locks.setdefault(identifier, threading.Lock())
+        with query_lock:
             cached = self.cache.get(identifier)
             if cached and time.monotonic()-cached[0] < 3:
                 workflow = cached[1]

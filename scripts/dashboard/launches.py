@@ -81,7 +81,9 @@ class Launches:
         saved = read_json(self.root/'.local/launches'/identifier, 'result.json', {})
         events = tail_events(self.root/'.local/launches'/identifier, 'events.jsonl')
         phase = saved.get('phase', record['phase'])
-        if phase in {'claimed', 'spawned', 'starting'} and record.get('pid'):
+        if phase == 'claimed' and not record.get('pid'):
+            phase = 'interrupted'  # Claimed without a child: never silently relaunch.
+        if phase in {'spawned', 'starting'} and record.get('pid'):
             try:
                 check = subprocess.run(['ps', '-p', str(record['pid']), '-o', 'command='],
                     capture_output=True, text=True, timeout=2)
