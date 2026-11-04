@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCheck, MessageSquare, X } from 'lucide-react';
+import { CheckCheck } from 'lucide-react';
 import { api, errorMessage } from './api';
 import type { Decision, Report, Review } from './types';
 const choices: { value: Decision; label: string; description: string }[] = [
