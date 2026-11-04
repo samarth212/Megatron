@@ -166,3 +166,26 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(DashboardError):
             reviews.decide(self.job,{'decision':'approved','notes':'','report_id':report['id'],
                 'revision':report['revision'],'sha256':report['sha256']},self.state)
+
+    def test_unstarted_job_is_not_running_and_cannot_be_stopped(self):
+        self.state['phase']='not_started'
+        view=self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')[1]
+        self.assertEqual(view['temporal_status'],'Not started')
+        self.assertFalse(view['can_stop'])
+        with self.assertRaises(DashboardError):
+            self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',
+                {'job_id':self.job.id,'workflow_id':'megatron-launch-'+self.job.id})
+        self.stop.assert_not_called()
+
+    def test_browsing_history_and_job_details_never_launches_a_job(self):
+        self.api.dispatch('GET','/api/dashboard/jobs')
+        self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')
+        self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}/reports')
+        self.spawn.assert_not_called();self.stop.assert_not_called()
+
+    def test_stop_rejects_confirmation_for_a_different_job(self):
+        self.state['phase']='waiting'
+        with self.assertRaises(DashboardError):
+            self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',
+                {'job_id':'job-other','workflow_id':'megatron-launch-job-other'})
+        self.stop.assert_not_called()
