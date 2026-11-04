@@ -54,7 +54,8 @@ shown as text; canonical finding details can be expanded in the assessment.
 - **Setup needs attention:** check the local scope/provider/profile described in
   [launcher settings](launcher.md#settings). No browser key-entry form is used.
 - **Launch failed:** expand launch diagnostics for the stage and code. CLI details
-  remain in `.local/launches/<request>/commands.log`. Failed requests are not
+  remain in `.local/launches/<request>/commands.log`. Unexpected API failures are
+  recorded in `.local/dashboard/errors.jsonl` without prompts, evidence, or keys. Failed requests are not
   automatically retried with new allowances.
 - **Status unavailable:** the last saved work is retained. Use **Reconnect**, or
   inspect the local Temporal service and worker. The job might still be active.
