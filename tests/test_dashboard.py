@@ -38,7 +38,7 @@ class DashboardTests(unittest.TestCase):
         self.job = jobs.create(self.root, 'fixture', 'job-one')
         self.state = {'phase': 'ready_for_review'}
         self.spawn = Mock(return_value=SimpleNamespace(pid=12345))
-        self.stop = Mock(return_value=(200, {}))
+        self.stop = Mock(return_value=(200, {'job_id':self.job.id,'status':'stop_requested'}))
         self.api = DashboardAPI(self.root, lambda _: self.state, self.stop, self.spawn)
 
     def test_catalog_has_no_provider_secrets(self):
@@ -69,7 +69,8 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(DashboardError):self.api.dispatch('GET',f'/api/dashboard/jobs/{other.id}')
 
     def test_stop_targets_only_selected_job(self):
-        self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',{})
+        self.state['phase']='waiting'
+        self.api.dispatch('POST',f'/api/dashboard/jobs/{self.job.id}/stop',{'job_id':self.job.id,'workflow_id':'megatron-launch-'+self.job.id})
         self.stop.assert_called_once_with(self.job)
 
     def test_review_is_revision_bound_and_repeated_save_is_idempotent(self):
@@ -131,7 +132,7 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(done['terminal']);self.assertEqual(done['step'],'review')
         self.api.jobs.cache.clear();self.state['phase']='unavailable'
         unknown=self.api.dispatch('GET',f'/api/dashboard/jobs/{self.job.id}')[1]
-        self.assertFalse(unknown['terminal']);self.assertTrue(unknown['can_stop'])
+        self.assertFalse(unknown['terminal']);self.assertFalse(unknown['can_stop'])
         self.assertEqual(unknown['temporal_status'],'Status unavailable')
 
     def test_verifier_proof_is_hash_pinned_and_cannot_read_other_paths(self):

@@ -70,7 +70,7 @@ class DashboardFlowTests(unittest.IsolatedAsyncioTestCase):
                 result=await handle.result();return {**asdict(result),'phase':result.status}
             async def signal_stop(job):
                 await env.client.get_workflow_handle(workflow_id(job.id)).signal(RunEngagement.request_stop)
-                return 200,{}
+                return 200,{'job_id':job.id,'status':'stop_requested'}
             api=DashboardAPI(root,lambda job:sync(state(job)),lambda job:sync(signal_stop(job)),spawn)
             server=ThreadingHTTPServer(('127.0.0.1',0),panel.Handler);server.token='dashboard-temporal-fixture';server.dashboard=api
             thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -101,7 +101,7 @@ class DashboardFlowTests(unittest.IsolatedAsyncioTestCase):
                         review=await http('/jobs/'+first['job_id']+'/reviews',{'decision':'approved','notes':'Offline fixture only.',
                             'report_id':report['id'],'revision':report['revision'],'sha256':report['sha256']})
                         self.assertEqual(review['decision'],'approved')
-                        await http('/jobs/'+second['job_id']+'/stop',{});await until(second['job_id'],'cancelled')
+                        await http('/jobs/'+second['job_id']+'/stop',{'job_id':second['job_id'],'workflow_id':workflow_id(second['job_id'])});await until(second['job_id'],'cancelled')
                         self.assertEqual(stopped,[second['job_id']]);self.assertCountEqual(launched,[first['job_id'],second['job_id']])
                         handle=env.client.get_workflow_handle(workflow_id(first['job_id']))
                         history=await handle.fetch_history()
