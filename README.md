@@ -41,7 +41,8 @@ make result JOB=your-job-id
 make stop JOB=your-job-id
 ```
 
-`make panel` opens the controls.
+`make dashboard` builds and serves the React controls.
+[Dashboard setup](docs/dashboard.md).
 Reports and evidence live in `.local/jobs/<job-id>/engagement/`.
 
 approved scope only. hard caps. human approval before anything leaves.

@@ -167,7 +167,7 @@ class Actions:
             raise LaunchError('CLEANUP_FAILED', 'Could not confirm that the job stack stopped')
 
 
-def launch(root, *, program, model=None, approved=False, request_id=None, emit=None, actions_factory=Actions):
+def launch(root, *, program, model=None, approved=False, request_id=None, emit=None, actions_factory=Actions, policy_sha256=None):
     root = Path(root).resolve()
     request_id = jobs.validate_id(request_id or 'start-' + uuid.uuid4().hex[:12])
     directory = root / '.local/launches' / request_id
@@ -187,6 +187,8 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
             except OSError:
                 pass
     request = {'program': program, 'model': model, 'approved': approved}
+    if policy_sha256 is not None:
+        request['policy_sha256'] = policy_sha256
     import fcntl
     with (directory / 'request.lock').open('a') as lock:
         try:
@@ -220,6 +222,8 @@ def launch(root, *, program, model=None, approved=False, request_id=None, emit=N
         try:
             event('started')
             actions.settings = validate(root, program, model)
+            if policy_sha256 is not None and policy_sha256 != actions.settings['fingerprint']:
+                raise LaunchError('POLICY_CHANGED', 'Approved scope or settings changed before launch; review them again')
             if approved is not True:
                 raise LaunchError('APPROVAL_REQUIRED', 'Read the program scope and launch profile, then rerun with --approve to authorize this fresh bounded job')
             event('passed')
@@ -286,6 +290,7 @@ def main():
     parser.add_argument('--model')
     parser.add_argument('--approve', action='store_true', help='Explicit approval of this program, profile, provider and fresh bounded run')
     parser.add_argument('--request-id', help='Idempotency key for UI/CLI retries; never reset a failed or submitted request')
+    parser.add_argument('--policy-sha256', help='Bind browser approval to the displayed launch settings')
     parser.add_argument('--check', action='store_true', help='Validate policy locally without creating a job, starting services or making requests')
     args = parser.parse_args()
     # SIGTERM should follow the same cleanup path as Ctrl-C. SIGKILL cannot be handled.
@@ -299,7 +304,7 @@ def main():
             print(json.dumps({'status': 'policy_valid', 'program': args.program,
                 'model': settings['provider']['model'], 'limits': settings['profile']['limits']}))
         else:
-            launch(ROOT, program=args.program, model=args.model, approved=args.approve, request_id=args.request_id)
+            launch(ROOT, program=args.program, model=args.model, approved=args.approve, request_id=args.request_id, policy_sha256=args.policy_sha256)
     except Exception as error:
         print(json.dumps({'status': 'failed', 'code': getattr(error, 'code', 'CONFIG_INVALID'),
             'message': str(error) if isinstance(error, LaunchError) else 'Invalid or missing local launch configuration; inspect the profile and provider file'}), file=sys.stderr)

@@ -680,30 +680,64 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
     def _authed(self):
-        cookie = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
-        if 'bbtoken' in cookie and secretslib.compare_digest(cookie['bbtoken'].value, self.server.token):
+        try:
+            cookie = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
+        except http.cookies.CookieError:
+            return False
+        if 'bbtoken' in cookie and secretslib.compare_digest(cookie['bbtoken'].value.encode(), self.server.token.encode()):
             return True
         header = self.headers.get('X-Panel-Token', '')
-        return bool(header) and secretslib.compare_digest(header, self.server.token)
+        return bool(header) and secretslib.compare_digest(header.encode(), self.server.token.encode())
+
+    def _dashboard(self, method, path, payload=None):
+        from dashboard.api import DashboardAPI
+        from dashboard.catalog import DashboardError
+        if not self._authed():
+            self._send(401, json.dumps({'error': 'Sign in using the panel link.', 'code': 'UNAUTHORIZED'}))
+            return
+        with JOB_LOCK:
+            if not hasattr(self.server, 'dashboard'):
+                self.server.dashboard = DashboardAPI(ROOT, workflow_state,
+                    lambda job: start_action('stop', job.program, job.id))
+        try:
+            code, result = self.server.dashboard.dispatch(method, path, payload)
+            self._send(code, json.dumps(result))
+        except DashboardError as error:
+            self._send(error.status, json.dumps({'error': error.message, 'code': error.code}))
+        except Exception as error:
+            from dashboard.diagnostics import record
+            record(ROOT, method, path, error)
+            self._send(503, json.dumps({'error': 'Local job information is temporarily unavailable.', 'code': 'STATUS_UNAVAILABLE'}))
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        if path == '/':
+        if path.startswith('/api/dashboard/'):
+            self._dashboard('GET', path)
+            return
+        if path in ('/', '/legacy') or path.startswith('/assets/'):
+            from dashboard.static import asset
+            from dashboard.catalog import DashboardError
             qs = urllib.parse.parse_qs(parsed.query)
             tok = (qs.get('token') or [''])[0]
-            if tok and secretslib.compare_digest(tok, self.server.token):
+            if tok and secretslib.compare_digest(tok.encode(), self.server.token.encode()):
                 cookie = 'bbtoken=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000' % self.server.token
-                self._send(200, PAGE, 'text/html; charset=utf-8', {'Set-Cookie': cookie})
+                self._send(303, b'', extra={'Set-Cookie': cookie, 'Location': parsed.path})
                 return
             if self._authed():
-                self._send(200, PAGE, 'text/html; charset=utf-8')
+                try:
+                    content, mime = (PAGE, 'text/html; charset=utf-8') if path == '/legacy' else asset(ROOT, path)
+                    self._send(200, content, mime, {'X-Content-Type-Options': 'nosniff',
+                        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"} if path != '/legacy' else {})
+                except DashboardError:
+                    self._send(404, 'Not found', 'text/plain')
                 return
             self._send(401, UNAUTH, 'text/html; charset=utf-8')
             return
@@ -720,17 +754,32 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, json.dumps({'error': 'not found'}))
 
     def do_POST(self):
-        if self.path != '/api/action':
+        dashboard = self.path.startswith('/api/dashboard/')
+        if self.path != '/api/action' and not dashboard:
             self._send(404, json.dumps({'error': 'not found'}))
             return
         if not self._authed():
             self._send(401, json.dumps({'error': 'unauthorized'}))
             return
-        length = int(self.headers.get('Content-Length', 0) or 0)
+        origin = self.headers.get('Origin')
+        if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get('Host'):
+            self._send(403, json.dumps({'error': 'Cross-origin actions are blocked.'}))
+            return
         try:
+            if self.headers.get('Transfer-Encoding'): raise ValueError('chunked bodies are not accepted')
+            length = int(self.headers.get('Content-Length', 0) or 0)
+            if not 0 <= length <= 16384: raise ValueError('body too large')
+            if self.headers.get_content_type() != 'application/json': raise ValueError('json required')
             payload = json.loads(self.rfile.read(length) or b'{}')
         except ValueError:
+            self.close_connection = True
             self._send(400, json.dumps({'error': 'bad json'}))
+            return
+        if not isinstance(payload, dict):
+            self._send(400, json.dumps({'error': 'Expected a JSON object.'}))
+            return
+        if dashboard:
+            self._dashboard('POST', self.path, payload)
             return
         action = str(payload.get('action', ''))
         program = str(payload.get('program') or active_program())

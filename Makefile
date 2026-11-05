@@ -70,3 +70,19 @@ temporal-stop:
 test-temporal:
 	$(TEMPORAL_PYTHON) -m unittest discover -s tests -p 'test_temporal_*.py' -v
 	$(TEMPORAL_PYTHON) -m unittest discover -s tests/temporal -v
+
+.PHONY: dashboard dashboard-build dashboard-test dashboard-dev
+frontend/node_modules/.package-lock.json: frontend/package.json frontend/package-lock.json
+	npm --prefix frontend ci
+
+dashboard-build: frontend/node_modules/.package-lock.json
+	npm --prefix frontend run build
+
+dashboard: dashboard-build
+	$(PYTHON) scripts/panel.py $(PANEL_ARGS)
+
+dashboard-test: frontend/node_modules/.package-lock.json
+	npm --prefix frontend test
+
+dashboard-dev: frontend/node_modules/.package-lock.json
+	npm --prefix frontend run dev
