@@ -14,6 +14,12 @@ class LaunchError(RuntimeError):
         self.code = code
 
 
+GATEWAY_TARGETS = {
+    'seedmoney-readonly': (['seedmoney-readonly.test'], True),
+    'google-readonly': (['google-readonly.test'], False),
+}
+
+
 def validate(root, program_name, model=None):
     program = programs.load(root, program_name)
     if program['kind'] == 'lab':
@@ -24,8 +30,12 @@ def validate(root, program_name, model=None):
     if not owner and not start <= now < end:
         raise LaunchError('AUTHORIZATION_WINDOW', 'Program testing window is inactive. Update programs/' + program_name + '/program.json only with operator authorization; dates are never extended automatically')
     profile = json.loads((root / '.local/launch-profiles' / (program_name + '.json')).read_text())
-    if profile.get('gateway') != 'seedmoney-readonly' or program['targets'] != ['seedmoney-readonly.test']:
+    gateway = profile.get('gateway')
+    if gateway not in GATEWAY_TARGETS:
         raise LaunchError('PROFILE_UNSUPPORTED', 'A matching supported read-only gateway profile is required')
+    targets, seeded_key = GATEWAY_TARGETS[gateway]
+    if program['targets'] != targets:
+        raise LaunchError('PROFILE_UNSUPPORTED', 'Program targets must match the gateway profile exactly')
     if program['rate_limits']['max_concurrent_connections'] != 1 or program['rate_limits']['min_inter_request_delay_ms'] < 1000:
         raise LaunchError('RATE_POLICY', 'Read-only gateway requires one concurrent request and at least 1000ms pacing')
     if program.get('osint_egress_hosts') or program.get('credentials'):
@@ -41,8 +51,11 @@ def validate(root, program_name, model=None):
         raise LaunchError('MODEL_MISMATCH', 'Requested model differs from the operator launch profile')
     if not re.fullmatch(r'[a-zA-Z0-9._/-]+', profile['model']):
         raise LaunchError('MODEL_INVALID', 'Invalid model identifier')
-    if not isinstance(profile.get('public_key'), str) or not re.fullmatch(r'sb_publishable_[A-Za-z0-9_-]+', profile['public_key']):
-        raise LaunchError('PUBLIC_CONFIG', 'SeedMoney profile requires the deployed sb_publishable_ browser key; privileged keys are forbidden')
+    if seeded_key:
+        if not isinstance(profile.get('public_key'), str) or not re.fullmatch(r'sb_publishable_[A-Za-z0-9_-]+', profile['public_key']):
+            raise LaunchError('PUBLIC_CONFIG', 'SeedMoney profile requires the deployed sb_publishable_ browser key; privileged keys are forbidden')
+    elif profile.get('public_key'):
+        raise LaunchError('PUBLIC_CONFIG', 'The anonymous Google profile must not configure any credential')
     provider_path = Path(profile['provider_file']).expanduser()
     if not provider_path.is_absolute():
         provider_path = root / provider_path
@@ -71,7 +84,8 @@ def validate_snapshot(job, settings, *, gateway=False):
         raise LaunchError('POLICY_CHANGED', 'Compiled job scope differs from the approved launch snapshot; no submission attempted')
     if gateway:
         import jobs
-        expected_config = {**settings['profile']['limits'], 'public_key': settings['profile']['public_key'],
+        expected_config = {**settings['profile']['limits'], 'gateway': settings['profile']['gateway'],
+            'public_key': settings['profile']['public_key'],
             'provider_base': settings['provider']['base_url'], 'model': settings['provider']['model'],
             'min_inter_request_delay_ms': settings['program']['rate_limits']['min_inter_request_delay_ms']}
         environment = jobs.deployment_environment(job)
