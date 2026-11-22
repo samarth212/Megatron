@@ -1,8 +1,12 @@
 """Trusted target catalog. Browser input cannot add a target or change its scope."""
 from launch_policy import validate
 
-TARGETS = {'seedmoney': {'id': 'seedmoney', 'name': 'SeedMoney', 'program': 'seedmoney-readonly',
-    'description': 'Read-only investigation of the approved SeedMoney scope.'}}
+TARGETS = {
+    'seedmoney': {'id': 'seedmoney', 'name': 'SeedMoney', 'program': 'seedmoney-readonly',
+        'description': 'Read-only investigation of the approved SeedMoney scope.'},
+    'google-vrp': {'id': 'google-vrp', 'name': 'Google VRP', 'program': 'google-vrp',
+        'description': 'Anonymous bounded read-only testing of Google VRP in-scope domains.'},
+}
 
 
 class DashboardError(ValueError):
