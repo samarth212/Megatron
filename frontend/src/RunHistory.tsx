@@ -4,6 +4,7 @@ import type { HistoryJob } from './types';
 const TARGET_NAMES: Record<string, string> = {
   seedmoney: 'SeedMoney',
   'google-vrp': 'Google VRP',
+  'meta-muse': 'Meta Muse',
 };
 export function RunHistory({
   jobs,

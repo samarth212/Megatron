@@ -17,13 +17,16 @@ class LaunchError(RuntimeError):
 GATEWAY_TARGETS = {
     'seedmoney-readonly': (['seedmoney-readonly.test'], True),
     'google-readonly': (['google-readonly.test'], False),
+    'muse-readonly': (['muse-readonly.test'], False),
 }
 
 # Per-gateway ceilings: SeedMoney reads live donor data, so its caps stay
-# privacy-tight; the anonymous Google profile permits research-scale budgets.
+# privacy-tight; the anonymous Google and Meta Muse profiles permit
+# research-scale budgets.
 GATEWAY_CEILINGS = {
     'seedmoney-readonly': {'max_model_calls': 50, 'max_target_requests': 80, 'max_donor_reads': 3, 'max_seconds': 2700},
     'google-readonly': {'max_model_calls': 400, 'max_target_requests': 600, 'max_donor_reads': 3, 'max_seconds': 14400},
+    'muse-readonly': {'max_model_calls': 400, 'max_target_requests': 600, 'max_donor_reads': 3, 'max_seconds': 14400},
 }
 
 

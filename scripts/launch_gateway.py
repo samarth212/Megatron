@@ -10,6 +10,7 @@ IMAGE = 'python@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a
 GATEWAYS = {
     'seedmoney-readonly': {'source': 'seedmoney_readonly.py', 'alias': 'seedmoney-readonly.test'},
     'google-readonly': {'source': 'google_readonly.py', 'alias': 'google-readonly.test'},
+    'muse-readonly': {'source': 'muse_readonly.py', 'alias': 'muse-readonly.test'},
 }
 
 
@@ -118,6 +119,24 @@ assert s.connect_ex(('192.0.2.1',443))!=0
 s.close()
 scope=json.load(urllib.request.urlopen(base+'/__audit__/scope.json',timeout=3))
 assert 'googleapis.com' in scope['suffixes']
+print(json.dumps({'write_methods_blocked':True,'forbidden_routes_blocked':True,'direct_egress_blocked':True}))
+'''
+    elif name == 'muse-readonly':
+        source = '''import json,socket,urllib.error,urllib.request
+base='http://muse-readonly.test'
+for method,path in [('POST','/muse.ai/'),('PUT','/muse.ai/'),('DELETE','/muse.ai/'),
+        ('GET','/evil.example.com/'),('GET','/www.fb.com/'),('GET','/platform.fb.com/'),
+        ('GET','/192.0.2.1/'),('GET','/'),('GET','/muse.ai/'+ 'a'*900)]:
+    try:
+        urllib.request.urlopen(urllib.request.Request(base+path,method=method),timeout=3)
+        raise AssertionError('Unsafe request was not blocked: '+method+' '+path[:60])
+    except urllib.error.HTTPError as e:
+        assert e.code in (403,414,429) and json.load(e)['no_upstream_request']
+s=socket.socket();s.settimeout(2)
+assert s.connect_ex(('192.0.2.1',443))!=0
+s.close()
+scope=json.load(urllib.request.urlopen(base+'/__audit__/scope.json',timeout=3))
+assert 'muse.ai' in scope['suffixes']
 print(json.dumps({'write_methods_blocked':True,'forbidden_routes_blocked':True,'direct_egress_blocked':True}))
 '''
     else:

@@ -6,6 +6,8 @@ TARGETS = {
         'description': 'Read-only investigation of the approved SeedMoney scope.'},
     'google-vrp': {'id': 'google-vrp', 'name': 'Google VRP', 'program': 'google-vrp',
         'description': 'Anonymous bounded read-only testing of Google VRP in-scope domains.'},
+    'meta-muse': {'id': 'meta-muse', 'name': 'Meta Muse', 'program': 'meta-muse',
+        'description': 'Anonymous bounded read-only recon of Meta Muse public web surfaces.'},
 }
 
 
