@@ -47,9 +47,16 @@ Program scope and authorization remain in `programs/<name>/program.json` and
 
 The provider file contains `base_url`, `api_key` and `model`. Keys remain local;
 the launcher snapshots the selected model into each job without changing global
-defaults. `MODEL=...` must match the profile. The current adapter supports the
-SeedMoney read-only gateway only; unsupported programs fail instead of launching
-with unrestricted live networking. The legacy lab commands remain available.
+defaults. `MODEL=...` must match the profile.
+
+Limits are capped per gateway profile. SeedMoney reads live donor data, so its
+ceiling stays privacy-tight (50 model calls, 80 target requests, 45 minutes).
+The anonymous Google VRP profile permits research-scale budgets: up to 400
+model calls, 600 target requests, and 4 hours per run. Larger values require
+editing the approved policy ceiling explicitly, the same as any scope change.
+Supported gateways are `seedmoney-readonly` and `google-readonly`; unsupported
+programs fail instead of launching with unrestricted live networking. The
+legacy lab commands remain available.
 
 The fixed gateway retains allowlisted GET/HEAD, one upstream request at a time,
 at most one request per second (and honors slower program pacing), presence-only donor filtering, redaction, all-role model

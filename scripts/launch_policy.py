@@ -19,6 +19,13 @@ GATEWAY_TARGETS = {
     'google-readonly': (['google-readonly.test'], False),
 }
 
+# Per-gateway ceilings: SeedMoney reads live donor data, so its caps stay
+# privacy-tight; the anonymous Google profile permits research-scale budgets.
+GATEWAY_CEILINGS = {
+    'seedmoney-readonly': {'max_model_calls': 50, 'max_target_requests': 80, 'max_donor_reads': 3, 'max_seconds': 2700},
+    'google-readonly': {'max_model_calls': 400, 'max_target_requests': 600, 'max_donor_reads': 3, 'max_seconds': 14400},
+}
+
 
 def validate(root, program_name, model=None):
     program = programs.load(root, program_name)
@@ -41,7 +48,8 @@ def validate(root, program_name, model=None):
     if program.get('osint_egress_hosts') or program.get('credentials'):
         raise LaunchError('SCOPE_POLICY', 'This gateway profile forbids OSINT egress and user credentials')
     limits = profile['limits']
-    for key, ceiling in [('max_model_calls', 50), ('max_target_requests', 80), ('max_donor_reads', 3), ('max_seconds', 2700)]:
+    ceilings = GATEWAY_CEILINGS[gateway]
+    for key, ceiling in ceilings.items():
         if type(limits.get(key)) is not int or not 1 <= limits[key] <= ceiling:
             raise LaunchError('LIMIT_POLICY', f'{key} must be a positive integer no greater than {ceiling}; edit approved policy explicitly for larger limits')
     if not (type(limits.get('poll_seconds')) is int and type(limits.get('stall_seconds')) is int
