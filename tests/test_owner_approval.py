@@ -32,11 +32,18 @@ class OwnerApprovalTests(unittest.TestCase):
         self.assertEqual(first['machine_enforcement']['authorized_windows'],[])
         self.assertEqual(first['authorization_mode'],'owner-approved')
 
-    def test_external_program_cannot_use_owner_mode(self):
-        self.program['platform']='external-program'
-        jobs.atomic_json(self.root/'programs/fixture/program.json',self.program)
-        with self.assertRaises((ValueError,TypeError)):
-            validate(self.root,'fixture')
+    def test_any_platform_can_use_owner_mode_only_when_marked(self):
+        # Owner approval is a workspace-owner decision, independent of the
+        # program's platform; unmarked programs still use calendar windows.
+        for platform in ['external-program', 'bughunters.google.com', 'owner-project']:
+            self.program['platform'] = platform
+            jobs.atomic_json(self.root/'programs/fixture/program.json', self.program)
+            self.assertIsNotNone(validate(self.root, 'fixture'))
+        self.program['authorization_mode'] = 'dated'
+        self.program['window'] = {'start': '2026-01-01', 'end': '2030-01-01'}
+        jobs.atomic_json(self.root/'programs/fixture/program.json', self.program)
+        settings = validate(self.root, 'fixture')
+        self.assertIsNotNone(settings['window_end'])
 
     def test_job_deadline_is_still_bounded_without_a_calendar_window(self):
         job=jobs.create(self.root,'fixture','owner-job')

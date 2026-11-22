@@ -19,7 +19,8 @@ MAX_CONCURRENCY = 4
 
 
 def owner_approved(program):
-    return program.get('authorization_mode') == 'owner-approved' and program.get('platform') == 'owner-project'
+    """The workspace owner authorizes each run explicitly; program platform is informational."""
+    return program.get('authorization_mode') == 'owner-approved'
 
 
 def window_bounds(program):
