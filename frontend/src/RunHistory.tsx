@@ -1,5 +1,10 @@
 import { ArrowUpRight, Clock3, Plus } from 'lucide-react';
 import type { HistoryJob } from './types';
+
+const TARGET_NAMES: Record<string, string> = {
+  seedmoney: 'SeedMoney',
+  'google-vrp': 'Google VRP',
+};
 export function RunHistory({
   jobs,
   selected,
@@ -39,7 +44,8 @@ export function RunHistory({
             >
               <span className="row">
                 <strong>
-                  SeedMoney <span className="muted">/{job.id.slice(-6)}</span>
+                  {TARGET_NAMES[job.target] || job.target}{' '}
+                  <span className="muted">/{job.id.slice(-6)}</span>
                 </strong>
                 <ArrowUpRight size={14} />
               </span>

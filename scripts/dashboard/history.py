@@ -32,7 +32,8 @@ class JobViews:
                 job = self.job(path.name)
                 manifest = read_json(job.directory, 'job.json', {})
                 cached = read_json(self.root/'.local/dashboard/status', job.id+'.json', {})
-                result.append({'id': job.id, 'target': 'seedmoney', 'created_at': manifest.get('created_at'),
+                target = next((key for key, value in TARGETS.items() if value['program'] == job.program), job.program)
+                result.append({'id': job.id, 'target': target, 'created_at': manifest.get('created_at'),
                     'temporal_status': ('Not started' if cached.get('phase') in NOT_STARTED else cached.get('temporal_status', 'Status not checked')),
                     'step': cached.get('step'), 'phase': cached.get('phase')})
             except DashboardError:
