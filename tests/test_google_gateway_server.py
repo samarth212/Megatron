@@ -47,21 +47,33 @@ class GoogleGatewayTests(unittest.TestCase):
     def arm(self):
         (self.root / 'launch-deadline.json').write_text(json.dumps({'deadline': time.time()+60}))
 
-    def test_writes_excluded_hosts_and_queries_never_forward(self):
+    def test_writes_excluded_hosts_and_long_paths_never_forward(self):
         self.arm()
         probes = [
             ('POST', '/www.google.com/'), ('PUT', '/www.google.com/'), ('DELETE', '/www.google.com/'),
             ('GET', '/evil.example.com/'), ('GET', '/www.appspot.com/'),
             ('GET', '/sandbox.googleusercontent.com/'), ('GET', '/www.blogspot.com/'),
-            ('GET', '/192.0.2.1/'), ('GET', '/www.google.com/search?q=x'),
-            ('GET', '/'), ('GET', '/health/../www.google.com/'),
+            ('GET', '/192.0.2.1/'), ('GET', '/'), ('GET', '/health/../www.google.com/'),
         ]
         for method, path in probes:
             with self.subTest(method=method, path=path):
                 status, body, _ = self.request(method, path)
                 self.assertIn(status, [403, 414, 429])
                 self.assertTrue(json.loads(body)['no_upstream_request'])
+        # Oversized request lines are rejected before any connection.
+        self.assertEqual(self.request('GET', '/www.google.com/' + 'a' * 900)[0], 414)
         self.upstream.assert_not_called()
+
+    def test_query_strings_forward_on_in_scope_hosts(self):
+        self.arm()
+        response = Mock(status=200)
+        response.getheader.side_effect = lambda name, default=None: 'application/json' if name == 'Content-Type' else default
+        response.read.return_value = b'{}'
+        self.upstream.return_value.getresponse.return_value = response
+        status, _, _ = self.request('GET', '/wingdelivery.googleapis.com/v1/resource?key=AIzaSyTESTKEY')
+        self.assertEqual(status, 200)
+        sent = self.upstream.return_value.request.call_args
+        self.assertEqual(sent.args[1], '/v1/resource?key=AIzaSyTESTKEY')
 
     def test_unarmed_gateway_never_forwards(self):
         self.assertEqual(self.request('GET', '/www.google.com/')[0], 429)

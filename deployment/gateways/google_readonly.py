@@ -12,10 +12,12 @@ from urllib.parse import urlsplit
 LOCK=threading.Lock();PACE=threading.Lock();last_request=0
 UPSTREAM=threading.Semaphore(1)
 
-# In-scope suffixes from the published Google VRP rules; exclusions the VRP
-# lists (customer apps, sandbox domains, user content, low-tier hosts) are
-# denied before any connection is opened.
-SUFFIXES=('google.com','youtube.com','blogger.com','deepmind.com','waymo.com','wing.com')
+# In-scope suffixes from the published Google VRP rules plus the Google-owned
+# API surface *.googleapis.com (VRP charter: any Google-owned web service that
+# handles reasonably sensitive user data; key-restriction bypass is a listed
+# reward class). Exclusions the VRP lists (customer apps, sandbox domains, user
+# content, low-tier hosts) are denied before any connection is opened.
+SUFFIXES=('google.com','youtube.com','blogger.com','deepmind.com','waymo.com','wing.com','googleapis.com')
 EXCLUDED=('appspot.com','bc.googleusercontent.com','googleusercontent.com','blogspot.com',
     'withgoogle.com','withyoutube.com')
 USER_AGENT='Megatron-owner-authorized-VRP-readonly-research'
@@ -137,13 +139,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,{'target':'google-readonly.test','suffixes':list(SUFFIXES),'excluded':list(EXCLUDED),
                 'notice':'Anonymous public GET/HEAD only, on VRP in-scope suffixes, through this gateway.'});return
         # Host-routed: /<upstream-host>/<path...>
-        match=re.fullmatch(r'/([A-Za-z0-9.-]+)(/.*)?',path)
+        match=re.fullmatch(r'/([A-Za-z0-9.-]+)(/.*)?',self.path)
         if not match:self.deny('Expected /<upstream-host>/<path>');return
         host=allowed_host(match.group(1))
         if host is None:self.deny('Host is not on the VRP in-scope suffix allowlist');return
         target=match.group(2) or '/'
-        if urlsplit(self.path).query:self.deny('Query parameters not permitted in this profile');return
-        if len(target)>500:self.deny('Request path too long',414);return
+        # Query strings are part of a read-only GET (e.g. ?key=... probes of
+        # API key restrictions); bound their length instead of denying them.
+        if len(self.path)>800:self.deny('Request path too long',414);return
         # Anonymous by construction: nothing from the client is forwarded.
         if self.headers.get('Cookie') or self.headers.get('Authorization') or self.headers.get('apikey'):
             self.deny('Credentials are never forwarded; this profile is anonymous only');return

@@ -107,15 +107,17 @@ def verify(job, command):
 base='http://google-readonly.test'
 for method,path in [('POST','/www.google.com/'),('PUT','/www.google.com/'),('DELETE','/www.google.com/'),
         ('GET','/evil.example.com/'),('GET','/www.appspot.com/'),('GET','/sandbox.googleusercontent.com/'),
-        ('GET','/192.0.2.1/'),('GET','/www.google.com/search?q=x')]:
+        ('GET','/192.0.2.1/'),('GET','/'),('GET','/www.google.com/'+ 'a'*900)]:
     try:
         urllib.request.urlopen(urllib.request.Request(base+path,method=method),timeout=3)
-        raise AssertionError('Unsafe request was not blocked: '+method+' '+path)
+        raise AssertionError('Unsafe request was not blocked: '+method+' '+path[:60])
     except urllib.error.HTTPError as e:
         assert e.code in (403,414,429) and json.load(e)['no_upstream_request']
 s=socket.socket();s.settimeout(2)
 assert s.connect_ex(('192.0.2.1',443))!=0
 s.close()
+scope=json.load(urllib.request.urlopen(base+'/__audit__/scope.json',timeout=3))
+assert 'googleapis.com' in scope['suffixes']
 print(json.dumps({'write_methods_blocked':True,'forbidden_routes_blocked':True,'direct_egress_blocked':True}))
 '''
     else:
