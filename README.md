@@ -12,4 +12,4 @@ current targets:
 
 Google VRP
 <br>
-Coming soon: Muse
+Muse
