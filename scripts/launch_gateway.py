@@ -11,6 +11,10 @@ GATEWAYS = {
     'seedmoney-readonly': {'source': 'seedmoney_readonly.py', 'alias': 'seedmoney-readonly.test'},
     'google-readonly': {'source': 'google_readonly.py', 'alias': 'google-readonly.test'},
     'muse-readonly': {'source': 'muse_readonly.py', 'alias': 'muse-readonly.test'},
+    'hackthebox-readonly': {'source': 'hackthebox_readonly.py', 'alias': 'hackthebox-readonly.test'},
+    'vinted-readonly': {'source': 'vinted_readonly.py', 'alias': 'vinted-readonly.test'},
+    'bunq-readonly': {'source': 'bunq_readonly.py', 'alias': 'bunq-readonly.test'},
+    'idenfy-readonly': {'source': 'idenfy_readonly.py', 'alias': 'idenfy-readonly.test'},
 }
 
 
@@ -137,6 +141,25 @@ assert s.connect_ex(('192.0.2.1',443))!=0
 s.close()
 scope=json.load(urllib.request.urlopen(base+'/__audit__/scope.json',timeout=3))
 assert 'muse.ai' in scope['suffixes']
+print(json.dumps({'write_methods_blocked':True,'forbidden_routes_blocked':True,'direct_egress_blocked':True}))
+'''
+    elif name in ('hackthebox-readonly', 'vinted-readonly', 'bunq-readonly', 'idenfy-readonly'):
+        probe_host = {'hackthebox-readonly': 'www.hackthebox.com', 'vinted-readonly': 'www.vinted.com',
+            'bunq-readonly': 'www.bunq.com', 'idenfy-readonly': 'idenfy.com'}[name]
+        source = '''import json,socket,urllib.error,urllib.request
+base='http://'' + GATEWAYS[name]['alias'] + ''
+for method,path in [('POST','/'' + probe_host + ''/'),('PUT','/'' + probe_host + ''/'),('DELETE','/'' + probe_host + ''/'),
+        ('GET','/evil.example.com/'),('GET','/192.0.2.1/'),('GET','/'),('GET','/'' + probe_host + ''/'+ 'a'*900)]:
+    try:
+        urllib.request.urlopen(urllib.request.Request(base+path,method=method),timeout=3)
+        raise AssertionError('Unsafe request was not blocked: '+method+' '+path[:60])
+    except urllib.error.HTTPError as e:
+        assert e.code in (403,414,429) and json.load(e)['no_upstream_request']
+s=socket.socket();s.settimeout(2)
+assert s.connect_ex(('192.0.2.1',443))!=0
+s.close()
+scope=json.load(urllib.request.urlopen(base+'/__audit__/scope.json',timeout=3))
+assert scope['suffixes']
 print(json.dumps({'write_methods_blocked':True,'forbidden_routes_blocked':True,'direct_egress_blocked':True}))
 '''
     else:

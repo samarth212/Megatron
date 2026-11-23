@@ -5,6 +5,10 @@ const TARGET_NAMES: Record<string, string> = {
   seedmoney: 'SeedMoney',
   'google-vrp': 'Google VRP',
   'meta-muse': 'Meta Muse',
+  'hackthebox': 'Hack The Box',
+  'vinted': 'Vinted',
+  'bunq': 'bunq',
+  'idenfy': 'iDenfy',
 };
 export function RunHistory({
   jobs,

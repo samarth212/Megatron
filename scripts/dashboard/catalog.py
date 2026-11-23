@@ -8,6 +8,14 @@ TARGETS = {
         'description': 'Anonymous bounded read-only testing of Google VRP in-scope domains.'},
     'meta-muse': {'id': 'meta-muse', 'name': 'Meta Muse', 'program': 'meta-muse',
         'description': 'Anonymous bounded read-only recon of Meta Muse public web surfaces.'},
+    'hackthebox': {'id': 'hackthebox', 'name': 'Hack The Box', 'program': 'hackthebox-vdp',
+        'description': 'Read-only recon of HTB application subdomains (VDP).'},
+    'vinted': {'id': 'vinted', 'name': 'Vinted', 'program': 'vinted-mbb',
+        'description': 'Read-only recon of Vinted marketplace surfaces (Bug Bounty).'},
+    'bunq': {'id': 'bunq', 'name': 'bunq', 'program': 'bunq-rd',
+        'description': 'Read-only recon of bunq web app surfaces (Responsible Disclosure).'},
+    'idenfy': {'id': 'idenfy', 'name': 'iDenfy', 'program': 'idenfy-rd',
+        'description': 'Read-only recon of iDenfy KYC public surfaces (Responsible Disclosure).'},
 }
 
 
