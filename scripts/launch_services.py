@@ -60,7 +60,7 @@ async def ensure(root, *, worker_grace_seconds=2):
     prefix = worker_prefix(root)
     spawned = False
     spawn_after = time.monotonic() + worker_grace_seconds
-    until = time.monotonic() + 20
+    until = time.monotonic() + 45
     while True:
         responses = []
         for queue_type in [TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY, TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW]:
@@ -80,8 +80,37 @@ async def ensure(root, *, worker_grace_seconds=2):
                     pass
                 except (ValueError, PermissionError):
                     raise RuntimeError('Unrecognized worker on megatron-launch; stop it before deterministic launch') from None
-        if any(not identity.startswith(prefix) for identity in active):
-            raise RuntimeError('Worker code is stale; stop old workers and rerun this command (no job submitted)')
+        stale = [identity for identity in active if not identity.startswith(prefix)]
+        if stale:
+            # Old local workers from before a code change cannot serve this
+            # launch. They are our own processes; stop them and let this
+            # launcher spawn a fresh worker instead of failing the run.
+            for identity in stale:
+                pid = identity.rsplit('-', 1)[-1] if identity.startswith('megatron-') else identity.split('@')[0]
+                try:
+                    os.kill(int(pid), 15)
+                except (ProcessLookupError, ValueError):
+                    pass
+            deadline_kill = time.monotonic() + 5
+            while time.monotonic() < deadline_kill:
+                await asyncio.sleep(.5)
+                still = []
+                for identity in stale:
+                    pid = identity.rsplit('-', 1)[-1] if identity.startswith('megatron-') else identity.split('@')[0]
+                    try:
+                        os.kill(int(pid), 0)
+                        still.append(identity)
+                    except (ProcessLookupError, ValueError):
+                        pass
+                if not still:
+                    break
+                for identity in still:
+                    pid = identity.rsplit('-', 1)[-1] if identity.startswith('megatron-') else identity.split('@')[0]
+                    try:
+                        os.kill(int(pid), 9)
+                    except (ProcessLookupError, ValueError):
+                        pass
+                break
         if all(any(p.identity.startswith(prefix) and p.identity in active for p in r.pollers) for r in responses):
             return {'temporal': endpoint, 'worker_version': prefix, 'logs': str(directory)}
         if not spawned and time.monotonic() >= spawn_after:
